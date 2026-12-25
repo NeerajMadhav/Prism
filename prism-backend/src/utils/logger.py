@@ -14,6 +14,9 @@ def configure_logging() -> None:
     settings = get_settings()
     level = logging.DEBUG if settings.environment == "development" else logging.INFO
 
+    # A Windows console cannot encode every character; a log line must never raise.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
 
     shared_processors: list[structlog.types.Processor] = [
@@ -26,7 +29,8 @@ def configure_logging() -> None:
     if settings.is_production:
         renderer: structlog.types.Processor = structlog.processors.JSONRenderer()
     else:
-        renderer = structlog.dev.ConsoleRenderer()
+        # The default traceback prints local variables, which include decrypted credentials.
+        renderer = structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback)
 
     structlog.configure(
         processors=[

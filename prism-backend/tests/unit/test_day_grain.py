@@ -66,7 +66,7 @@ def test_azure_daily_windows_exact_31() -> None:
 
 def test_azure_parse_prefers_cost_falls_back_pretax() -> None:
     connector = AzureConnector.__new__(AzureConnector)
-    connector.fx_rate = 1.0
+    connector.default_currency = "USD"
     payload = {
         "properties": {
             "columns": [

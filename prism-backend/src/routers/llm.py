@@ -8,6 +8,7 @@ from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
 from src.middleware.rate_limit import limiter
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
 from src.services.llm_service import LLMService
 from src.types.models import UserContext
 from src.utils.encrypt import aes_encrypt
@@ -16,9 +17,9 @@ router = APIRouter(prefix="/v1/orgs/{org_id}/llm", tags=["llm"])
 
 
 class LLMConfigUpdate(BaseModel):
-    api_key: str | None = None
-    model: str | None = None
-    monthly_budget_usd: float | None = None
+    api_key: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
     is_enabled: bool | None = None
 
 
@@ -52,7 +53,7 @@ async def get_llm_config(
 async def update_llm_config(
     body: LLMConfigUpdate,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     api_key_enc = None
@@ -75,6 +76,7 @@ async def update_llm_config(
         body.monthly_budget_usd,
         body.is_enabled,
     )
+    await audit.record(db, org["id"], "assistant.updated", user=user)
     return {
         "model": row["model"],
         "monthly_budget_usd": float(row["monthly_budget_usd"]),
@@ -86,10 +88,11 @@ async def update_llm_config(
 @router.delete("/")
 async def delete_llm_config(
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     await db.execute("DELETE FROM llm_configs WHERE org_id = $1", org["id"])
+    await audit.record(db, org["id"], "assistant.removed", user=user)
     return {"message": "LLM configuration removed"}
 
 

@@ -5,6 +5,7 @@ import base64
 import binascii
 import hmac
 import json
+import os
 from typing import Any
 from uuid import UUID
 
@@ -23,6 +24,7 @@ logger = get_logger(__name__)
 
 # ponytail: in-memory only; upgrade to Redis Pub/Sub for multi-instance
 org_connections: dict[str, set[WebSocket]] = {}
+_is_worker_process = False
 
 router = APIRouter(tags=["websocket"])
 
@@ -93,20 +95,39 @@ async def ws_broadcast(org_id: str, event_dict: dict[str, Any]) -> None:
             org_connections.pop(org_id, None)
 
 
-def worker_ws_broadcast(org_id: str, event: str, data: dict[str, Any]) -> None:
-    """POST broadcast to API process from Celery workers."""
-    settings = get_settings()
-    import os
+async def close_connections() -> None:
+    """Close every client socket on shutdown so browsers reconnect cleanly."""
+    for org_id, sockets in list(org_connections.items()):
+        for ws in list(sockets):
+            try:
+                await ws.close(code=1001, reason="Server shutting down")
+            except Exception as exc:
+                logger.debug("ws_shutdown_close_failed", org_id=org_id, error=str(exc))
+        org_connections.pop(org_id, None)
 
-    api_base = os.environ.get("API_INTERNAL_URL", f"http://127.0.0.1:{settings.port}")
+
+def mark_worker_process() -> None:
+    """Celery processes hold no sockets, so their events go to the API over HTTP."""
+    global _is_worker_process
+    _is_worker_process = True
+
+
+async def emit_event(org_id: str, event: str, data: dict[str, Any]) -> None:
+    """Push a realtime event from any process. Never raises: realtime is best effort."""
     envelope = _event_envelope(event, org_id, data)
+    if not _is_worker_process:
+        await ws_broadcast(org_id, envelope)
+        return
+    settings = get_settings()
+    api_base = os.environ.get("API_INTERNAL_URL", f"http://127.0.0.1:{settings.port}")
     try:
-        httpx.post(
-            f"{api_base}/internal/ws-broadcast",
-            json=envelope,
-            headers={"X-Prism-Internal": settings.internal_api_secret},
-            timeout=5.0,
-        )
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(
+                f"{api_base}/internal/ws-broadcast",
+                json=envelope,
+                headers={"X-Prism-Internal": settings.internal_api_secret},
+            )
+            resp.raise_for_status()
     except Exception as exc:
         logger.warning("worker_ws_broadcast_failed", org_id=org_id, error=str(exc))
 

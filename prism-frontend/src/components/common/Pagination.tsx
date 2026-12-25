@@ -42,7 +42,7 @@ export function Pagination({ page, size, total, onPageChange, className }: Pagin
       <p className="text-sm text-muted-foreground">
         Showing {start}–{end} of {total}
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <Button
           type="button"
           variant="outline"

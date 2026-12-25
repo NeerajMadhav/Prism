@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 
@@ -14,6 +15,7 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 # High-volume / probe paths — log at debug to keep prod INFO useful.
 _QUIET_PATHS = frozenset({"/health", "/favicon.ico"})
 
@@ -23,9 +25,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         clear_contextvars()
-        incoming = request.headers.get("x-request-id") or request.headers.get("X-Request-Id")
-        request_id = incoming.strip() if incoming else str(uuid.uuid4())
-        bind_contextvars(request_id=request_id)
+        # A caller's ID is echoed and logged, so accept only a short, plain one.
+        incoming = request.headers.get("x-request-id", "")
+        request_id = incoming if _REQUEST_ID.fullmatch(incoming) else str(uuid.uuid4())
+        client_ip = request.client.host if request.client else None
+        bind_contextvars(request_id=request_id, client_ip=client_ip)
         request.state.request_id = request_id
 
         started = time.perf_counter()

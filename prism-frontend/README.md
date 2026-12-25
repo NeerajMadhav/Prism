@@ -10,29 +10,11 @@ Next.js web app for PRISM FinOps. Talks to [`prism-backend`](../prism-backend) o
 
 ## Quick start
 
-From repo root, prefer the full flow in [`../Guide.md`](../Guide.md). Short version:
-
-```powershell
-cd prism-frontend
-npm install --legacy-peer-deps
-```
-
-Create `.env.local`:
-
-```env
-NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
-NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000
-NEXT_PUBLIC_APP_URL=http://localhost:3000
-NEXT_PUBLIC_LLM_STREAMING=false
-```
-
-Run (backend must already be up):
+Setup and env variables: [`../Guide.md`](../Guide.md). With the backend running:
 
 ```powershell
 npm run dev
 ```
-
-Open http://localhost:3000 (or use `npx next dev -p 3001` if 3000 is busy).
 
 ## Scripts
 

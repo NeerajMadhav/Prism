@@ -52,6 +52,7 @@ export interface SignupRequest {
 
 export interface SignupResponse {
   message: string;
+  email_verified: boolean;
   user_id: string;
   org_id: string;
 }
@@ -94,7 +95,24 @@ export interface MessageResponse {
   message: string;
 }
 
+/** What the sign-in page may offer. */
+export interface SignInOptions {
+  google: boolean;
+  microsoft: boolean;
+  oidc: boolean;
+  oidc_name: string;
+  password: boolean;
+  signup: boolean;
+}
+
 export interface OAuthExchangeRequest {
   code: string;
   state: string;
+}
+
+/** An organization the signed-in user belongs to. */
+export interface OrgMembership {
+  id: string;
+  name: string;
+  role: Role;
 }

@@ -7,14 +7,12 @@ import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
-import { GoogleOAuthButton } from '@/components/auth/GoogleOAuthButton';
-import { MicrosoftOAuthButton } from '@/components/auth/MicrosoftOAuthButton';
+import { SsoButtons } from '@/components/auth/SsoButtons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Separator } from '@/components/ui/separator';
 import { ROUTES } from '@/lib/constants/routes';
-import { useSignup } from '@/lib/hooks/useAuth';
+import { useSignInProviders, useSignup } from '@/lib/hooks/useAuth';
 import { passwordSchema } from '@/lib/validation/password';
 
 const schema = z.object({
@@ -28,11 +26,40 @@ type FormValues = z.infer<typeof schema>;
 
 export function SignupForm() {
   const signup = useSignup();
+  const options = useSignInProviders().data;
   const {
     register,
     handleSubmit,
     formState: { errors },
   } = useForm<FormValues>({ resolver: zodResolver(schema) });
+
+  if (options?.signup === false) {
+    return (
+      <div className="space-y-5">
+        <p className="text-sm">
+          New workspaces are by invitation only. Ask an admin of your workspace to invite you.
+        </p>
+        <Button className="w-full" render={<Link href={ROUTES.login} />}>
+          Go to sign in
+        </Button>
+      </div>
+    );
+  }
+
+  if (signup.data) {
+    return (
+      <div className="space-y-5" role="status">
+        <p className="text-sm">{signup.data.message}</p>
+        <Button
+          className="w-full"
+          variant={signup.data.email_verified ? 'default' : 'outline'}
+          render={<Link href={ROUTES.login} />}
+        >
+          Go to sign in
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -55,9 +82,7 @@ export function SignupForm() {
       <div className="space-y-2">
         <Label htmlFor="email">Work email</Label>
         <Input id="email" type="email" autoComplete="email" {...register('email')} />
-        {errors.email ? (
-          <p className="text-sm text-destructive">{errors.email.message}</p>
-        ) : null}
+        {errors.email ? <p className="text-sm text-destructive">{errors.email.message}</p> : null}
       </div>
       <div className="space-y-2">
         <Label htmlFor="password">Password</Label>
@@ -74,11 +99,7 @@ export function SignupForm() {
       <Button type="submit" className="w-full" disabled={signup.isPending}>
         {signup.isPending ? 'Creating account…' : 'Create account'}
       </Button>
-      <Separator />
-      <div className="space-y-2">
-        <GoogleOAuthButton />
-        <MicrosoftOAuthButton />
-      </div>
+      <SsoButtons />
       <p className="text-center text-sm text-muted-foreground">
         Already have an account?{' '}
         <Link href={ROUTES.login} className="text-primary hover:underline">

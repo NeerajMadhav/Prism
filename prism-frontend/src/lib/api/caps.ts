@@ -23,6 +23,9 @@ interface BackendCap {
   pct_used?: number | null;
 }
 
+/** Percent-of-budget points where the backend raises an alert. */
+export const ALERT_THRESHOLDS = [75, 90, 100, 125, 150] as const;
+
 function scopeFields(cap: BackendCap): Pick<BudgetCap, 'provider' | 'service' | 'account_id'> {
   if (cap.scope === 'platform') {
     return { provider: cap.scope_value as Provider };
@@ -45,10 +48,9 @@ export function normalizeCap(row: BackendCap): BudgetCap {
     amount: row.cap_amount,
     currency: 'USD',
     period: row.period,
-    thresholds: [50, 80, 100],
     current_spend: spend,
     pct_used: pct,
-    next_threshold: pct >= 100 ? null : pct >= 80 ? 100 : pct >= 50 ? 80 : 50,
+    next_threshold: ALERT_THRESHOLDS.find((t) => pct < t) ?? null,
     created_at: row.created_at,
   };
 }

@@ -5,9 +5,11 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 
+import { ErrorState } from '@/components/common/ErrorState';
 import { AppSkeleton } from '@/components/layout/AppSkeleton';
 import { HealthBanner } from '@/components/layout/HealthBanner';
 import { OfflineBanner } from '@/components/layout/OfflineBanner';
+import { SectionTabs } from '@/components/layout/SectionTabs';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { getRefreshToken } from '@/lib/auth/tokens';
@@ -46,17 +48,27 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   if (!user) {
-    return <AppSkeleton />;
+    // Signed in, but the server did not answer: say so instead of loading forever.
+    return me.isError && getRefreshToken() ? (
+      <ErrorState error={me.error} retry={() => void me.refetch()} />
+    ) : (
+      <AppSkeleton />
+    );
   }
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background">
+    <div className="flex h-dvh w-full overflow-hidden bg-background">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <OfflineBanner />
         <HealthBanner />
         <TopBar />
-        <main className="flex-1 overflow-y-auto p-4 md:p-6">{children}</main>
+        <main className="flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-7xl p-4 md:p-6">
+            <SectionTabs />
+            {children}
+          </div>
+        </main>
       </div>
     </div>
   );

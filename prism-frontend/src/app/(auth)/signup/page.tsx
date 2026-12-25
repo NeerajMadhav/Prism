@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function SignupPage() {
   return (
-    <AuthSplitLayout title="Sign up" subtitle="Create your PRISM workspace">
+    <AuthSplitLayout title="Create a workspace" subtitle="You become its admin and can invite others to view.">
       <SignupForm />
     </AuthSplitLayout>
   );

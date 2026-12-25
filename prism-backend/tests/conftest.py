@@ -5,9 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from unittest.mock import AsyncMock
 
 import asyncpg
 import pytest
@@ -37,35 +36,14 @@ os.environ["PRISM_AWS_ACCOUNT_ID"] = "123456789012"
 from src.config.database import close_db, init_db  # noqa: E402
 from src.config.redis_client import close_redis, init_redis  # noqa: E402
 from src.config.settings import get_settings  # noqa: E402
+from src.db.migrate import apply_schema  # noqa: E402
 from src.main import create_app  # noqa: E402
 from src.middleware.rate_limit import limiter  # noqa: E402
+from src.types.models import HealthCheckResult  # noqa: E402
 from src.utils.encrypt import aes_encrypt  # noqa: E402
 from src.utils.security import create_access_token, hash_password  # noqa: E402
 
-SCHEMA_PATH = Path(__file__).resolve().parents[1] / "src" / "db" / "schema.sql"
-
 STRONG_PASSWORD = "Secret1!"
-
-
-def _split_sql(sql: str) -> list[str]:
-    """Split schema SQL into executable statements (skip empty / comments-only)."""
-    stmts: list[str] = []
-    buf: list[str] = []
-    for line in sql.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("--"):
-            continue
-        buf.append(line)
-        if stripped.endswith(";"):
-            stmt = "\n".join(buf).strip()
-            buf = []
-            if stmt:
-                stmts.append(stmt)
-    if buf:
-        stmt = "\n".join(buf).strip()
-        if stmt:
-            stmts.append(stmt)
-    return stmts
 
 
 @pytest.fixture(scope="session")
@@ -104,12 +82,12 @@ async def db_pool() -> AsyncIterator[asyncpg.Pool]:
         GRANT ALL ON SCHEMA public TO public;
         """
     )
-    await admin.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
-    await admin.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")
-    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
-    # Split statements — asyncpg execute() can struggle with multi-statement + SELECT create_hypertable
-    for stmt in _split_sql(schema_sql):
-        await admin.execute(stmt)
+    # TimescaleDB is optional: use it when the server has it, else plain PostgreSQL.
+    if await admin.fetchval("SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb'"):
+        await admin.execute("CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;")
+    await apply_schema(admin)
+    # Second run proves the schema is a safe upgrade for existing databases.
+    await apply_schema(admin)
     await admin.close()
 
     pool = await init_db()
@@ -158,6 +136,15 @@ async def clean_db(db_pool: asyncpg.Pool, redis_client: Any) -> AsyncIterator[as
             pass
     await redis_client.flushdb()
     yield db_pool
+
+
+@pytest.fixture(autouse=True)
+def working_connections(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Connecting an account tests it first; tests must never reach a real provider."""
+    connector = AsyncMock()
+    connector.health_check.return_value = HealthCheckResult(ok=True)
+    monkeypatch.setattr("src.routers.accounts.get_connector", lambda *_a, **_k: connector)
+    return connector
 
 
 @pytest_asyncio.fixture

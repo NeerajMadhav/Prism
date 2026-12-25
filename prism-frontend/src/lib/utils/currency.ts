@@ -58,3 +58,8 @@ export function getCurrencySymbol(currency: string): string {
   }).formatToParts(0);
   return parts.find((part) => part.type === 'currency')?.value ?? currency;
 }
+
+/** Formats US dollars. Every amount the API returns is already converted to USD. */
+export function formatUsd(amount: number, compact = false): string {
+  return formatCurrency(amount, 'USD', compact);
+}

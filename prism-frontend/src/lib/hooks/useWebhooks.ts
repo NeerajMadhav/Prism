@@ -25,21 +25,21 @@ export function useCreateWebhook(orgId: string) {
     mutationFn: (body: CreateWebhookRequest) => webhooksApi.create(orgId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhooks.all(orgId) });
-      toast.success('Webhook created');
+      toast.success('Webhook added');
     },
     onError: (error) => handleApiError(error),
   });
 }
 
-export function useUpdateWebhook(orgId: string, webhookId: string) {
+export function useUpdateWebhook(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: UpdateWebhookRequest) =>
+    mutationFn: ({ webhookId, ...body }: UpdateWebhookRequest & { webhookId: string }) =>
       webhooksApi.update(orgId, webhookId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhooks.all(orgId) });
-      toast.success('Webhook updated');
+      toast.success('Webhook saved');
     },
     onError: (error) => handleApiError(error),
   });
@@ -52,7 +52,7 @@ export function useRemoveWebhook(orgId: string) {
     mutationFn: (webhookId: string) => webhooksApi.remove(orgId, webhookId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhooks.all(orgId) });
-      toast.success('Webhook removed');
+      toast.success('Webhook deleted');
     },
     onError: (error) => handleApiError(error),
   });
@@ -61,7 +61,10 @@ export function useRemoveWebhook(orgId: string) {
 export function useTestWebhook(orgId: string) {
   return useMutation({
     mutationFn: (webhookId: string) => webhooksApi.test(orgId, webhookId),
-    onSuccess: () => toast.success('Test payload sent'),
+    onSuccess: ({ ok, error }) => {
+      if (ok) toast.success('The test arrived');
+      else toast.error(`The test did not arrive: ${error ?? 'no answer'}`);
+    },
     onError: (error) => handleApiError(error),
   });
 }

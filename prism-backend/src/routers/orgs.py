@@ -1,11 +1,14 @@
 """Organization settings routes."""
 
+import json
+
 import asyncpg
 from fastapi import APIRouter, Depends
 
 from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
 from src.schemas.orgs import OrgUpdateRequest
 from src.types.models import UserContext
 
@@ -22,7 +25,8 @@ def _serialize_org(row: asyncpg.Record) -> dict:
         else None,
         "currency": row["currency"],
         "timezone": row["timezone"],
-        "feature_flags": row["feature_flags"] or {},
+        # asyncpg returns JSONB as text.
+        "feature_flags": json.loads(row["feature_flags"] or "{}"),
         "created_at": row["created_at"].isoformat(),
     }
 
@@ -39,7 +43,7 @@ async def get_org(
 async def update_org(
     body: OrgUpdateRequest,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     org_id = org["id"]
@@ -63,4 +67,5 @@ async def update_org(
         from src.utils.errors import AppError
 
         raise AppError("Organization not found", status_code=403)
+    await audit.record(db, org["id"], "workspace.updated", target=row["name"], user=user)
     return _serialize_org(row)

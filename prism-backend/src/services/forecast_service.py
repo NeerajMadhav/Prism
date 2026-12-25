@@ -1,18 +1,73 @@
-"""Spend forecast engine."""
+"""Spend forecast engine: complete days so far, plus their average for the rest of the month."""
 
 from __future__ import annotations
 
 from calendar import monthrange
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from src.services.freshness import Freshness
 from src.utils.date_utils import current_month_start, days_elapsed_in_month, days_in_month, utc_now
 from src.utils.logger import get_logger
-from src.ws.ws_manager import worker_ws_broadcast
+from src.ws.ws_manager import emit_event
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class _Outlook:
+    daily_avg: Decimal = Decimal(0)
+    projected: Decimal = Decimal(0)
+    days_with_data: int = 0
+
+
+async def _outlook(
+    conn: Any, org_id: UUID, freshness: Freshness, provider: str, month_start: date
+) -> _Outlook | None:
+    """Month-end spend of one provider, or None without any spend this month.
+
+    Per account: the complete days as they are, then the daily average for every day after them.
+    Costs already received for unfinished days are a minimum, never a reason to expect less. A
+    disconnected account keeps what it spent and is not projected further.
+    """
+    ids, ends = freshness.cuts()
+    rows = await conn.fetch(
+        """
+        SELECT c.account_id, ca.is_active, cut.day AS open_from,
+          SUM(c.cost_usd) AS spent,
+          COALESCE(SUM(c.cost_usd) FILTER (WHERE c.time < cut.day), 0) AS complete,
+          COUNT(DISTINCT c.time) FILTER (WHERE c.time < cut.day) AS complete_days
+        FROM cost_records c
+        JOIN cloud_accounts ca ON ca.id = c.account_id
+        JOIN unnest($4::uuid[], $5::date[]) AS cut(account_id, day) ON cut.account_id = c.account_id
+        WHERE c.org_id = $1 AND c.provider = $2 AND c.time >= $3::date
+        GROUP BY 1, 2, 3
+        """,
+        org_id,
+        provider,
+        month_start,
+        ids,
+        ends,
+    )
+    if not rows:
+        return None
+    result = _Outlook()
+    for row in rows:
+        spent, complete = Decimal(row["spent"]), Decimal(row["complete"])
+        days = (row["open_from"] - month_start).days
+        if not row["is_active"] or days <= 0:
+            result.projected += spent
+            continue
+        average = complete / days
+        result.daily_avg += average
+        result.projected += complete + max(
+            average * (days_in_month(month_start) - days), spent - complete
+        )
+        result.days_with_data = max(result.days_with_data, row["complete_days"])
+    return result
 
 
 class ForecastService:
@@ -36,42 +91,19 @@ class ForecastService:
             provider_rows = providers
             providers = [r["provider"] for r in provider_rows]
 
+        freshness = await Freshness.load(conn, org_id)
         updated = 0
         for prov in providers:
-            daily_rows = await conn.fetch(
-                """
-                SELECT time::date AS day, COALESCE(SUM(cost_usd), 0) AS total
-                FROM cost_records
-                WHERE org_id = $1 AND provider = $2 AND time >= $3
-                GROUP BY time::date
-                ORDER BY day
-                """,
-                org_id,
-                prov,
-                month_start,
-            )
-            if not daily_rows:
+            outlook = await _outlook(conn, org_id, freshness, prov, month_start)
+            if outlook is None:
                 continue
-
-            days_with_data = sum(1 for r in daily_rows if Decimal(r["total"]) > 0)
+            daily_avg, days_with_data = outlook.daily_avg, outlook.days_with_data
             elapsed = days_elapsed_in_month()
-            total_spend = sum(Decimal(r["total"]) for r in daily_rows)
-            daily_avg = total_spend / Decimal(elapsed) if elapsed > 0 else Decimal(0)
-
-            last7 = daily_rows[-7:]
-            if last7:
-                rolling = sum(Decimal(r["total"]) for r in last7) / Decimal(len(last7))
-                zero_in_last7 = any(Decimal(r["total"]) == 0 for r in last7)
-                if zero_in_last7 and daily_avg > 0:
-                    diff_pct = abs(rolling - daily_avg) / daily_avg * 100
-                    if diff_pct > 20:
-                        daily_avg = rolling
-
             data_coverage = "sufficient" if days_with_data >= 3 else "insufficient"
             projected = None
             will_breach = False
             if data_coverage == "sufficient":
-                projected = float(daily_avg * days_in_month())
+                projected = float(outlook.projected)
                 cap_amount = await conn.fetchval(
                     """
                     SELECT cap_amount FROM budget_caps
@@ -123,6 +155,7 @@ class ForecastService:
                     ON CONFLICT (org_id, provider, forecast_month) DO UPDATE SET
                       daily_avg = EXCLUDED.daily_avg,
                       projected_total = NULL,
+                      will_breach = FALSE,
                       data_coverage = EXCLUDED.data_coverage,
                       days_elapsed = EXCLUDED.days_elapsed,
                       days_with_data = EXCLUDED.days_with_data,
@@ -137,7 +170,7 @@ class ForecastService:
                     data_coverage,
                 )
 
-            worker_ws_broadcast(
+            await emit_event(
                 str(org_id),
                 "forecast.updated",
                 {

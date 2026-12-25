@@ -24,6 +24,14 @@ export interface DateRange {
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner';
 
-export type Provider = 'aws' | 'azure' | 'gcp';
+export type Provider =
+  | 'aws'
+  | 'azure'
+  | 'gcp'
+  | 'oracle'
+  | 'snowflake'
+  | 'databricks'
+  | 'openai'
+  | 'anthropic';
 
 export type SyncStatus = 'pending' | 'running' | 'success' | 'failed' | 'never';

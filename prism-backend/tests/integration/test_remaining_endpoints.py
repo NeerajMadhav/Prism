@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -23,7 +23,7 @@ async def test_protected_routes_require_auth(client: AsyncClient, owner: dict) -
         ("GET", f"/v1/orgs/{oid}/caps/"),
         ("GET", f"/v1/orgs/{oid}/team"),
         ("GET", f"/v1/orgs/{oid}/commitments/"),
-        ("GET", f"/v1/auth/me"),
+        ("GET", "/v1/auth/me"),
     ]
     for method, path in paths:
         res = await client.request(method, path)
@@ -325,11 +325,11 @@ async def test_recommendations_status_and_resources(
     assert status.status_code == 200
     assert status.json()["status"] == "implemented"
 
-    bad = await client.put(
-        f"/v1/orgs/{owner['org_id']}/recommendations/{rec['id']}/status",
-        headers=auth_headers,
-        json={"status": "open"},
-    )
+    url = f"/v1/orgs/{owner['org_id']}/recommendations/{rec['id']}/status"
+    # A decision can be taken back.
+    reopened = await client.put(url, headers=auth_headers, json={"status": "open"})
+    assert reopened.json()["status"] == "open"
+    bad = await client.put(url, headers=auth_headers, json={"status": "whatever"})
     assert bad.status_code == 400
 
     resources = await client.get(
@@ -353,19 +353,17 @@ async def test_recommendations_status_and_resources(
 async def test_alerts_ack_snooze_and_cap_crud(
     client: AsyncClient, auth_headers: dict, owner: dict, seeded_costs: dict
 ) -> None:
-    with patch("src.routers.caps.check_org_alerts") as mock_alerts:
-        mock_alerts.delay = MagicMock()
-        cap = await client.post(
-            f"/v1/orgs/{owner['org_id']}/caps/",
-            headers=auth_headers,
-            json={
-                "name": "Alert Cap",
-                "scope": "platform",
-                "scope_value": "aws",
-                "cap_amount": 50,
-                "period": "monthly",
-            },
-        )
+    cap = await client.post(
+        f"/v1/orgs/{owner['org_id']}/caps/",
+        headers=auth_headers,
+        json={
+            "name": "Alert Cap",
+            "scope": "platform",
+            "scope_value": "aws",
+            "cap_amount": 50,
+            "period": "monthly",
+        },
+    )
     assert cap.status_code == 201, cap.text
     cap_id = cap.json()["id"]
 
@@ -374,13 +372,11 @@ async def test_alerts_ack_snooze_and_cap_crud(
     )
     assert got.status_code == 200
 
-    with patch("src.routers.caps.check_org_alerts") as mock_alerts:
-        mock_alerts.delay = MagicMock()
-        upd = await client.put(
-            f"/v1/orgs/{owner['org_id']}/caps/{cap_id}",
-            headers=auth_headers,
-            json={"cap_amount": 75},
-        )
+    upd = await client.put(
+        f"/v1/orgs/{owner['org_id']}/caps/{cap_id}",
+        headers=auth_headers,
+        json={"cap_amount": 75},
+    )
     assert upd.status_code == 200
 
     pool = get_pool()

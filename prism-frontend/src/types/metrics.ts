@@ -1,41 +1,21 @@
-/** PRISM FinOps — business metric types. */
+/** PRISM FinOps — business metrics: what the spend pays for, such as orders or users. */
 
-export type MetricSource = 'manual' | 'webhook';
-
-export interface BusinessMetric {
-  id: string;
+export interface MetricInput {
   name: string;
+  /** Singular, as in "cost per order". */
   unit: string;
-  source: MetricSource;
-  description?: string;
-  created_at: string;
 }
 
 export interface MetricValue {
-  id: string;
+  date: string;
+  value: number;
+}
+
+export interface UnitCost {
   metric_id: string;
-  value: number;
-  date: string;
-  note?: string;
-}
-
-export interface UnitEconomics {
-  metric: BusinessMetric;
-  mtd_value: number;
-  mtd_cost: number;
-  cost_per_unit: number;
-  mom_unit_pct?: number;
-}
-
-export interface CreateMetricRequest {
-  name: string;
+  metric_name: string;
   unit: string;
-  source: MetricSource;
-  description?: string;
-}
-
-export interface IngestMetricValueRequest {
-  value: number;
-  date: string;
-  note?: string;
+  metric_total: number;
+  cloud_total: number;
+  cost_per_unit: number | null;
 }

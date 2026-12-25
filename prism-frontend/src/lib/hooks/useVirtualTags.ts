@@ -1,97 +1,53 @@
-/** PRISM FinOps — virtual tag rule hooks. */
+/** PRISM FinOps — allocation rule hooks. */
+
+'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import * as virtualTagsApi from '@/lib/api/virtual-tags';
+import * as rulesApi from '@/lib/api/virtual-tags';
 import { queryKeys } from '@/lib/query/keys';
 import { STALE_TIMES } from '@/lib/query/queryClient';
 import { handleApiError } from '@/lib/utils/errors';
-import type {
-  CreateVirtualTagRuleRequest,
-  ReorderVirtualTagRulesRequest,
-  UpdateVirtualTagRuleRequest,
-} from '@/types/virtual-tags';
+import type { AllocationRuleInput } from '@/types/virtual-tags';
 
-export function useVirtualTags(orgId: string) {
+export function useAllocationRules(orgId: string) {
   return useQuery({
     queryKey: queryKeys.virtualTags.rules(orgId),
-    queryFn: () => virtualTagsApi.list(orgId),
+    queryFn: () => rulesApi.list(orgId),
     enabled: Boolean(orgId),
     staleTime: STALE_TIMES.settings,
   });
 }
 
-export function useVirtualTagAudit(orgId: string) {
-  return useQuery({
-    queryKey: queryKeys.virtualTags.audit(orgId),
-    queryFn: () => virtualTagsApi.getAuditLog(orgId),
-    enabled: Boolean(orgId),
-    staleTime: STALE_TIMES.settings,
-  });
-}
-
-export function useCreateVirtualTag(orgId: string) {
+/** The server re-tags history in the background and then sends `virtual_tags.progress`. */
+function useRuleChange<T>(orgId: string, change: (input: T) => Promise<unknown>, done: string) {
   const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: (body: CreateVirtualTagRuleRequest) => virtualTagsApi.create(orgId, body),
+    mutationFn: change,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.virtualTags.all(orgId) });
-      toast.success('Rule created');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.costs.all(orgId) });
+      toast.success(done);
     },
     onError: (error) => handleApiError(error),
   });
 }
 
-export function useUpdateVirtualTag(orgId: string, ruleId: string) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (body: UpdateVirtualTagRuleRequest) =>
-      virtualTagsApi.update(orgId, ruleId, body),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.virtualTags.all(orgId) });
-      toast.success('Rule updated');
-    },
-    onError: (error) => handleApiError(error),
-  });
+/** Adds a rule, or changes it when `ruleId` is set. */
+export function useSaveRule(orgId: string, ruleId?: string) {
+  return useRuleChange(
+    orgId,
+    (body: AllocationRuleInput): Promise<unknown> =>
+      ruleId ? rulesApi.update(orgId, ruleId, body) : rulesApi.create(orgId, body),
+    `${ruleId ? 'Rule saved' : 'Rule added'}. Past costs are being updated.`,
+  );
 }
 
-export function useRemoveVirtualTag(orgId: string) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (ruleId: string) => virtualTagsApi.remove(orgId, ruleId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.virtualTags.all(orgId) });
-      toast.success('Rule removed');
-    },
-    onError: (error) => handleApiError(error),
-  });
-}
-
-export function useReorderVirtualTags(orgId: string) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (body: ReorderVirtualTagRulesRequest) => virtualTagsApi.reorder(orgId, body),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.virtualTags.all(orgId) });
-    },
-    onError: (error) => handleApiError(error),
-  });
-}
-
-export function useApplyVirtualTags(orgId: string) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (ruleId: string) => virtualTagsApi.apply(orgId, ruleId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.virtualTags.all(orgId) });
-      toast.success('Virtual tags applied');
-    },
-    onError: (error) => handleApiError(error),
-  });
+export function useRemoveRule(orgId: string) {
+  return useRuleChange(
+    orgId,
+    (ruleId: string) => rulesApi.remove(orgId, ruleId),
+    'Rule deleted. Past costs are being updated.',
+  );
 }

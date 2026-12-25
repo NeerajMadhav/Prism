@@ -1,17 +1,40 @@
-"""Transactional email via Microsoft Graph (preferred) or AWS SES fallback."""
+"""Email through Microsoft Graph, with AWS SES as the fallback.
+
+A workspace can use its own Microsoft 365 mailbox (`for_org`); otherwise the server's settings
+apply. Every send returns False instead of raising, so mail trouble never breaks the caller.
+"""
 
 from __future__ import annotations
 
 import base64
+import copy
+import re
+from email.message import EmailMessage
 from typing import Any
+from urllib.parse import quote
+from uuid import UUID
 
 import boto3
 import httpx
 
 from src.config.settings import get_settings
+from src.utils.encrypt import aes_decrypt
 from src.utils.logger import get_logger
+from src.utils.retry import explain_http_error
 
 logger = get_logger(__name__)
+
+
+def _inline_pictures(html: str) -> tuple[str, dict[str, bytes]]:
+    """Move pictures out of the HTML: Gmail and Outlook only show them as inline attachments."""
+    pictures: dict[str, bytes] = {}
+
+    def attach(match: re.Match[str]) -> str:
+        cid = f"picture{len(pictures) + 1}"
+        pictures[cid] = base64.b64decode(match[1])
+        return f'src="cid:{cid}"'
+
+    return re.sub(r'src="data:image/png;base64,([A-Za-z0-9+/=]+)"', attach, html), pictures
 
 
 class EmailService:
@@ -22,6 +45,7 @@ class EmailService:
         self.from_addr = settings.aws_ses_from
         self.frontend_url = settings.frontend_url
         self._ses: Any = None
+        self.last_error: str | None = None  # why the last send failed, for the test button
         self._graph = {
             "tenant": settings.ms_graph_tenant_id.strip(),
             "client_id": settings.ms_graph_client_id.strip(),
@@ -41,6 +65,25 @@ class EmailService:
         g = self._graph
         return bool(g["tenant"] and g["client_id"] and g["client_secret"] and g["sender"])
 
+    @property
+    def configured(self) -> bool:
+        """Whether any mail transport exists; without one every send returns False."""
+        return self.graph_configured or self._ses is not None
+
+    async def for_org(self, db: Any, org_id: UUID) -> EmailService:
+        """This service, sending from the workspace's own mailbox when it has set one up."""
+        row = await db.fetchrow("SELECT * FROM org_mail_settings WHERE org_id = $1", org_id)
+        if row is None:
+            return self
+        mail = copy.copy(self)
+        mail._graph = {
+            "tenant": row["tenant_id"],
+            "client_id": row["client_id"],
+            "client_secret": aes_decrypt(row["client_secret_enc"]),
+            "sender": row["sender"],
+        }
+        return mail
+
     def _graph_token(self) -> str | None:
         if not self.graph_configured:
             return None
@@ -59,7 +102,8 @@ class EmailService:
                 res.raise_for_status()
                 return str(res.json()["access_token"])
         except Exception as exc:
-            logger.error("ms_graph_token_failed", error=str(exc))
+            self.last_error = explain_http_error(exc)
+            logger.error("ms_graph_token_failed", error=self.last_error)
             return None
 
     def _send_graph(
@@ -74,6 +118,21 @@ class EmailService:
         if not token:
             return False
         sender = self._graph["sender"]
+        html, pictures = _inline_pictures(html)
+        attachments = [
+            *(attachments or []),
+            *(
+                {
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": f"{cid}.png",
+                    "contentType": "image/png",
+                    "contentBytes": base64.b64encode(picture).decode("ascii"),
+                    "contentId": cid,
+                    "isInline": True,
+                }
+                for cid, picture in pictures.items()
+            ),
+        ]
         message: dict[str, Any] = {
             "subject": subject,
             "body": {"contentType": "HTML", "content": html or text},
@@ -84,36 +143,56 @@ class EmailService:
         try:
             with httpx.Client(timeout=30.0) as client:
                 res = client.post(
-                    f"https://graph.microsoft.com/v1.0/users/{sender}/sendMail",
+                    f"https://graph.microsoft.com/v1.0/users/{quote(sender)}/sendMail",
                     headers={"Authorization": f"Bearer {token}"},
                     json={"message": message, "saveToSentItems": True},
                 )
                 res.raise_for_status()
-            logger.info("email_sent", transport="ms_graph", to=to, subject=subject)
+            logger.info("email_sent", transport="ms_graph", recipients=len(to), subject=subject)
             return True
         except Exception as exc:
-            logger.error("ms_graph_send_failed", to=to, subject=subject, error=str(exc))
+            self.last_error = explain_http_error(exc)
+            logger.error(
+                "ms_graph_send_failed", recipients=len(to), subject=subject, error=self.last_error
+            )
             return False
 
-    def _send_ses(self, to: list[str], subject: str, html: str, text: str) -> bool:
+    def _send_ses(
+        self,
+        to: list[str],
+        subject: str,
+        html: str,
+        text: str,
+        pdf_bytes: bytes | None = None,
+        pdf_filename: str = "prism-report.pdf",
+    ) -> bool:
         if not self._ses:
             return False
-        try:
-            self._ses.send_email(
-                Source=self.from_addr,
-                Destination={"ToAddresses": to},
-                Message={
-                    "Subject": {"Data": subject},
-                    "Body": {
-                        "Html": {"Data": html},
-                        "Text": {"Data": text},
-                    },
-                },
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = self.from_addr
+        message["To"] = ", ".join(to)
+        message.set_content(text)
+        html, pictures = _inline_pictures(html)
+        message.add_alternative(html, subtype="html")
+        body = message.get_body(("html",))
+        for cid, picture in pictures.items():
+            body.add_related(picture, "image", "png", cid=f"<{cid}>")  # type: ignore[union-attr]
+        if pdf_bytes:
+            message.add_attachment(
+                pdf_bytes, maintype="application", subtype="pdf", filename=pdf_filename
             )
-            logger.info("email_sent", transport="ses", to=to, subject=subject)
+        try:
+            # Raw email: SES's simple send_email call cannot carry attachments.
+            self._ses.send_raw_email(
+                Source=self.from_addr,
+                Destinations=to,
+                RawMessage={"Data": message.as_bytes()},
+            )
+            logger.info("email_sent", transport="ses", recipients=len(to), subject=subject)
             return True
         except Exception as exc:
-            logger.error("email_failed", transport="ses", to=to, subject=subject, error=str(exc))
+            logger.error("email_failed", transport="ses", subject=subject, error=str(exc))
             return False
 
     def _send(
@@ -126,6 +205,8 @@ class EmailService:
         pdf_filename: str = "prism-report.pdf",
     ) -> bool:
         """Send via Graph when configured; otherwise SES; otherwise log skip."""
+        # Org and account names reach the subject; a line break would corrupt the headers.
+        subject = " ".join(subject.split())
         attachments: list[dict[str, Any]] | None = None
         if pdf_bytes:
             attachments = [
@@ -140,9 +221,9 @@ class EmailService:
             if self._send_graph(to, subject, html, text, attachments=attachments):
                 return True
             logger.warning("ms_graph_send_fallback_ses", subject=subject)
-        if self._send_ses(to, subject, html, text):
+        if self._send_ses(to, subject, html, text, pdf_bytes, pdf_filename):
             return True
-        logger.info("email_skipped_no_transport", to=to, subject=subject)
+        logger.info("email_skipped_no_transport", recipients=len(to), subject=subject)
         return False
 
     def send_verification(self, email: str, user_id: str, token: str) -> bool:
@@ -163,8 +244,11 @@ class EmailService:
             f"Reset password: {link}",
         )
 
+    def invite_link(self, org_id: str, token: str) -> str:
+        return f"{self.frontend_url}/accept-invite?token={token}&org_id={org_id}"
+
     def send_invite(self, email: str, org_id: str, org_name: str, token: str, role: str) -> bool:
-        link = f"{self.frontend_url}/accept-invite?token={token}&org_id={org_id}"
+        link = self.invite_link(org_id, token)
         return self._send(
             [email],
             f"You're invited to {org_name} on PRISM",
@@ -173,35 +257,25 @@ class EmailService:
         )
 
     def send_alert_email(
-        self,
-        emails: list[str],
-        org_name: str,
-        scope_value: str,
-        pct: float,
-        message: str,
+        self, emails: list[str], org_name: str, message: str, html: str, text: str
     ) -> bool:
-        subject = f"{scope_value} at {pct:.0f}% — {org_name}"
-        return self._send(emails, subject, f"<p>{message}</p>", message)
+        return self._send(emails, f"{message[:120]} — {org_name}", html, text)
 
     def send_monthly_report(
         self,
         emails: list[str],
         org_name: str,
+        month_label: str,
         html: str,
         text: str,
         pdf_bytes: bytes | None = None,
     ) -> bool:
+        slug = re.sub(r"[^a-z0-9]+", "-", f"{org_name} {month_label}".lower()).strip("-")
         return self._send(
             emails,
-            f"PRISM Monthly Report — {org_name}",
+            f"{org_name}: cloud cost report for {month_label}",
             html,
             text,
             pdf_bytes=pdf_bytes,
-            pdf_filename=f"prism-report-{org_name.replace(' ', '-').lower()}.pdf",
+            pdf_filename=f"cloud-cost-report-{slug}.pdf",
         )
-
-    def send_sync_failure(
-        self, emails: list[str], org_name: str, account_name: str, error: str
-    ) -> bool:
-        subject = f"Sync failed — {account_name} ({org_name})"
-        return self._send(emails, subject, f"<p>{error}</p>", error)

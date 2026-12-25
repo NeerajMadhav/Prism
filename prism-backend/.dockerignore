@@ -1,0 +1,6 @@
+# Only what the image needs. Secrets in .env must never get into an image.
+*
+!pyproject.toml
+!src
+**/__pycache__
+**/*.py[cod]

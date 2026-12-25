@@ -16,16 +16,7 @@ export function useCaps(orgId: string) {
     queryKey: queryKeys.caps.list(orgId),
     queryFn: () => capsApi.list(orgId),
     enabled: Boolean(orgId),
-    staleTime: STALE_TIMES.settings,
-  });
-}
-
-export function useCap(orgId: string, capId: string) {
-  return useQuery({
-    queryKey: queryKeys.caps.detail(orgId, capId),
-    queryFn: () => capsApi.get(orgId, capId),
-    enabled: Boolean(orgId && capId),
-    staleTime: STALE_TIMES.settings,
+    staleTime: STALE_TIMES.accounts,
   });
 }
 
@@ -42,11 +33,12 @@ export function useCreateCap(orgId: string) {
   });
 }
 
-export function useUpdateCap(orgId: string, capId: string) {
+export function useUpdateCap(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: UpdateCapRequest) => capsApi.update(orgId, capId, body),
+    mutationFn: ({ capId, ...body }: UpdateCapRequest & { capId: string }) =>
+      capsApi.update(orgId, capId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.caps.all(orgId) });
       toast.success('Budget cap updated');

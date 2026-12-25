@@ -3,53 +3,34 @@
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 
 from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
 from src.schemas.caps import CapCreateRequest, CapUpdateRequest
-from src.types.models import UserContext
-from src.utils.date_utils import current_month_start, utc_now
+from src.services.alert_service import cap_spend
+from src.services.refresh import refresh_org
+from src.types.models import PROVIDERS, UserContext
+from src.utils.date_utils import utc_now
 from src.utils.errors import AppError
-from src.workers.alerts_worker import check_org_alerts
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/caps", tags=["caps"])
 
 
-async def _cap_spend(db: asyncpg.Connection, org_id: UUID, cap: asyncpg.Record) -> float:
-    month_start = current_month_start()
-    if cap["scope"] == "platform":
-        val = await db.fetchval(
-            """
-            SELECT COALESCE(SUM(cost_usd), 0) FROM cost_records
-            WHERE org_id = $1 AND provider = $2 AND time::date >= $3
-            """,
+async def _check_scope(db: asyncpg.Connection, org_id: UUID, body: CapCreateRequest) -> None:
+    """Reject a cap that could never match any spend."""
+    if body.scope == "platform" and body.scope_value not in PROVIDERS:
+        raise AppError("Unknown cloud provider", status_code=400)
+    if body.scope == "account":
+        found = await db.fetchval(
+            "SELECT 1 FROM cloud_accounts WHERE org_id = $1 AND id::text = $2 AND is_active = TRUE",
             org_id,
-            cap["scope_value"],
-            month_start,
+            body.scope_value,
         )
-    elif cap["scope"] == "service":
-        val = await db.fetchval(
-            """
-            SELECT COALESCE(SUM(cost_usd), 0) FROM cost_records
-            WHERE org_id = $1 AND service = $2 AND time::date >= $3
-            """,
-            org_id,
-            cap["scope_value"],
-            month_start,
-        )
-    else:
-        val = await db.fetchval(
-            """
-            SELECT COALESCE(SUM(cost_usd), 0) FROM cost_records
-            WHERE org_id = $1 AND account_id = $2::uuid AND time::date >= $3
-            """,
-            org_id,
-            cap["scope_value"],
-            month_start,
-        )
-    return float(val or 0)
+        if not found:
+            raise AppError("Cloud account not found", status_code=400)
 
 
 def _serialize(cap: asyncpg.Record, spend: float | None = None) -> dict:
@@ -87,7 +68,7 @@ async def list_caps(
     )
     result = []
     for cap in caps:
-        spend = await _cap_spend(db, org["id"], cap)
+        spend = await cap_spend(db, org["id"], cap)
         result.append(_serialize(cap, spend))
     return result
 
@@ -95,10 +76,12 @@ async def list_caps(
 @router.post("/", status_code=201)
 async def create_cap(
     body: CapCreateRequest,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
+    user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
+    await _check_scope(db, org["id"], body)
     row = await db.fetchrow(
         """
         INSERT INTO budget_caps (org_id, name, scope, scope_value, cap_amount, period)
@@ -112,8 +95,10 @@ async def create_cap(
         body.cap_amount,
         body.period,
     )
-    check_org_alerts.delay(str(org["id"]))
-    return _serialize(row, 0.0)
+    # Forecast breach flags and threshold alerts both depend on the cap amount.
+    background.add_task(refresh_org, org["id"])
+    await audit.record(db, org["id"], "budget.created", target=body.name, detail=f"${body.cap_amount:,.2f}", user=user)
+    return _serialize(row, await cap_spend(db, org["id"], row))
 
 
 @router.get("/{cap_id}")
@@ -133,7 +118,7 @@ async def get_cap(
     )
     if cap is None:
         raise AppError("Cap not found", status_code=404)
-    spend = await _cap_spend(db, org["id"], cap)
+    spend = await cap_spend(db, org["id"], cap)
     history = await db.fetch(
         """
         SELECT id, type, severity, threshold_percent, triggered_at
@@ -161,8 +146,9 @@ async def get_cap(
 async def update_cap(
     cap_id: UUID,
     body: CapUpdateRequest,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
+    user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     cap = await db.fetchrow(
@@ -183,7 +169,9 @@ async def update_cap(
     )
     if cap is None:
         raise AppError("Cap not found", status_code=404)
-    spend = await _cap_spend(db, org["id"], cap)
+    background.add_task(refresh_org, org["id"])
+    spend = await cap_spend(db, org["id"], cap)
+    await audit.record(db, org["id"], "budget.updated", target=cap["name"], detail=f"${cap['cap_amount']:,.2f}", user=user)
     return _serialize(cap, spend)
 
 
@@ -191,17 +179,31 @@ async def update_cap(
 async def delete_cap(
     cap_id: UUID,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
-    await db.execute(
+    name = await db.fetchval(
         """
         UPDATE budget_caps
         SET is_active = FALSE, deleted_at = $3
-        WHERE id = $1 AND org_id = $2
+        WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL
+        RETURNING name
         """,
         cap_id,
         org["id"],
         utc_now(),
     )
+    if name is None:
+        raise AppError("Cap not found", status_code=404)
+    # Nobody can act on an alert of a budget that is gone.
+    await db.execute(
+        """
+        UPDATE alerts SET acknowledged_at = NOW(), acknowledged_by = $3
+        WHERE org_id = $1 AND cap_id = $2 AND acknowledged_at IS NULL
+        """,
+        org["id"],
+        cap_id,
+        user.user_id,
+    )
+    await audit.record(db, org["id"], "budget.deleted", target=name, user=user)
     return {"message": "Cap deleted"}

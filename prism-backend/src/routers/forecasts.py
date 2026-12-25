@@ -7,7 +7,7 @@ from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
 from src.middleware.rbac import require_role
 from src.types.models import UserContext
-from src.utils.date_utils import current_month_start
+from src.utils.date_utils import parse_month
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/forecasts", tags=["forecasts"])
 
@@ -19,11 +19,7 @@ async def get_forecast(
     _: UserContext = Depends(require_role("viewer")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict | list:
-    month = request.query_params.get("month")
-    month_start = current_month_start()
-    if month:
-        year, mon = month.split("-")
-        month_start = month_start.replace(year=int(year), month=int(mon))
+    month_start = parse_month(request.query_params.get("month"))
     provider = request.query_params.get("provider", "all")
     if provider == "all":
         rows = await db.fetch(

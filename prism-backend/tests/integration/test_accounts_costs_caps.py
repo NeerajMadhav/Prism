@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
-from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
@@ -178,21 +177,18 @@ async def test_costs_with_seeded_mock_data(
 async def test_create_cap_and_list(
     client: AsyncClient, auth_headers: dict, owner: dict, seeded_costs: dict
 ) -> None:
-    with patch("src.routers.caps.check_org_alerts") as mock_alerts:
-        mock_alerts.delay = MagicMock()
-        res = await client.post(
-            f"/v1/orgs/{owner['org_id']}/caps/",
-            headers=auth_headers,
-            json={
-                "name": "AWS Monthly",
-                "scope": "platform",
-                "scope_value": "aws",
-                "cap_amount": 5000,
-                "period": "monthly",
-            },
-        )
+    res = await client.post(
+        f"/v1/orgs/{owner['org_id']}/caps/",
+        headers=auth_headers,
+        json={
+            "name": "AWS Monthly",
+            "scope": "platform",
+            "scope_value": "aws",
+            "cap_amount": 5000,
+            "period": "monthly",
+        },
+    )
     assert res.status_code == 201, res.text
-    assert mock_alerts.delay.called
 
     listed = await client.get(f"/v1/orgs/{owner['org_id']}/caps/", headers=auth_headers)
     assert listed.status_code == 200

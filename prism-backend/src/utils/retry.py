@@ -66,3 +66,21 @@ async def with_retry[T](
                 raise
 
     raise last_error
+
+
+def explain_http_error(exc: BaseException) -> str:
+    """Provider's own error text, which says what to fix, instead of a bare status line."""
+    cause = exc if isinstance(exc, httpx.HTTPStatusError) else exc.__cause__
+    if not isinstance(cause, httpx.HTTPStatusError):
+        return str(exc)
+    status = cause.response.status_code
+    try:
+        body = cause.response.json()
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            message = error.get("message")
+        else:
+            message = body.get("message") or body.get("error_description") or error
+    except (ValueError, AttributeError):
+        message = None
+    return f"HTTP {status}: {message}" if message else f"HTTP {status}: {str(cause)}"

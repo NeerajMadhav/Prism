@@ -10,8 +10,10 @@ import type {
   MessageResponse,
   OAuthExchangeRequest,
   Org,
+  OrgMembership,
   ResetPasswordRequest,
   ResendVerificationRequest,
+  SignInOptions,
   SignupRequest,
   SignupResponse,
   TokenResponse,
@@ -189,26 +191,9 @@ export async function resetPassword(
   return data;
 }
 
-/** Returns the Google OAuth URL (optionally redirects the browser). */
-export function startGoogleOAuth(redirect = false): string {
-  const url = `${API_BASE}/v1/auth/google`;
-  if (redirect && typeof window !== 'undefined') {
-    // External IdP URL (backend), not an in-app Next.js route.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- leaves the app for Google OAuth
-    window.location.href = url;
-  }
-  return url;
-}
-
-/** Returns the Microsoft Entra OAuth URL (optionally redirects the browser). */
-export function startMicrosoftOAuth(redirect = false): string {
-  const url = `${API_BASE}/v1/auth/microsoft`;
-  if (redirect && typeof window !== 'undefined') {
-    // External IdP URL (backend), not an in-app Next.js route.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- leaves the app for Microsoft OAuth
-    window.location.href = url;
-  }
-  return url;
+/** Single sign-on starts on the server, outside the app's own routes. */
+export function ssoStartUrl(provider: 'google' | 'microsoft' | 'oidc'): string {
+  return `${API_BASE}/v1/auth/${provider}`;
 }
 
 /** Exchanges an OAuth code for tokens. */
@@ -216,6 +201,24 @@ export async function exchangeOAuthCode(
   body: OAuthExchangeRequest,
 ): Promise<TokenResponse> {
   const { data } = await apiClient.post<TokenResponse>('/auth/oauth/exchange', body);
+  return data;
+}
+
+/** Which ways to sign in the server allows. */
+export async function getSignInProviders(): Promise<SignInOptions> {
+  const { data } = await apiClient.get<SignInOptions>('/auth/providers');
+  return data;
+}
+
+/** Lists the organizations the user belongs to. */
+export async function listMyOrgs(): Promise<OrgMembership[]> {
+  const { data } = await apiClient.get<OrgMembership[]>('/auth/orgs');
+  return data;
+}
+
+/** Issues tokens for another of the user's organizations. */
+export async function switchOrg(orgId: string): Promise<TokenResponse> {
+  const { data } = await apiClient.post<TokenResponse>('/auth/switch-org', { org_id: orgId });
   return data;
 }
 
@@ -238,8 +241,10 @@ export const authApi = {
   changePassword,
   forgotPassword,
   resetPassword,
-  startGoogleOAuth,
-  startMicrosoftOAuth,
+  ssoStartUrl,
   exchangeOAuthCode,
+  getSignInProviders,
+  listMyOrgs,
+  switchOrg,
   fetchOrgForMe,
 };

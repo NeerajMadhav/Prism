@@ -4,6 +4,8 @@ from calendar import monthrange
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from src.utils.errors import AppError
+
 
 def utc_now() -> datetime:
     """Return timezone-aware UTC now."""
@@ -60,3 +62,15 @@ def days_elapsed_in_month(ref: date | None = None) -> int:
     """Days elapsed including today."""
     d = ref or utc_now().date()
     return d.day
+
+
+def parse_month(value: str | None) -> date:
+    """First day of a `YYYY-MM` query value; the current month when omitted."""
+    if not value:
+        return current_month_start()
+    try:
+        if len(value) != 7:
+            raise ValueError(value)
+        return datetime.strptime(value, "%Y-%m").date()
+    except ValueError as exc:
+        raise AppError("month must be YYYY-MM", status_code=400) from exc

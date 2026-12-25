@@ -1,48 +1,57 @@
 """Cloud account schemas."""
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
-
-class AWSCredentials(BaseModel):
-    role_arn: str
-    external_id: str
-    region: str = "us-east-1"
-
-
-class AzureCredentials(BaseModel):
-    tenant_id: str
-    client_id: str
-    client_secret: str
-    subscription_id: str
+from src.services.connectors.registry import REGISTRY
+from src.types.models import Provider
 
 
-class GCPCredentials(BaseModel):
-    project_id: str
-    dataset_id: str
-    table_prefix: str
-    service_account_json: dict[str, Any]
+def validate_provider_credentials(provider: str, value: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize credentials.
+
+    Raises ValueError naming the bad fields but never their values: they may be secrets.
+    """
+    try:
+        return REGISTRY[provider].credentials.model_validate(value).model_dump(exclude_none=True)
+    except ValidationError as exc:
+        problems = []
+        for err in exc.errors():
+            field = ".".join(str(part) for part in err["loc"]).replace("_", " ")
+            field = field[:1].upper() + field[1:]
+            reason = "is not in the expected format"
+            if err["type"] == "missing":
+                reason = "is required"
+            elif err["type"] == "extra_forbidden":
+                reason = "is not a known field"
+            elif err["type"] == "value_error":
+                reason = str(err["msg"]).removeprefix("Value error, ")
+            problems.append(f"{field} {reason}".strip())
+        raise ValueError("; ".join(problems)) from None
 
 
-class AccountCreateRequest(BaseModel):
-    provider: Literal["aws", "azure", "gcp"]
-    display_name: str = Field(min_length=1, max_length=200)
-    scope: str = Field(min_length=1, max_length=200)
+class ConnectionTestRequest(BaseModel):
+    provider: Provider
     credentials: dict[str, Any]
 
     @field_validator("credentials")
     @classmethod
-    def validate_credentials(cls, v: dict[str, Any], info: Any) -> dict[str, Any]:
+    def validate_credentials(cls, v: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
         provider = info.data.get("provider")
-        if provider == "aws":
-            AWSCredentials.model_validate(v)
-        elif provider == "azure":
-            AzureCredentials.model_validate(v)
-        elif provider == "gcp":
-            GCPCredentials.model_validate(v)
-        return v
+        return validate_provider_credentials(provider, v) if provider else v
+
+
+class AccountCreateRequest(ConnectionTestRequest):
+    display_name: str = Field(min_length=1, max_length=200)
+    scope: str = Field(min_length=1, max_length=200)
 
 
 class AccountUpdateRequest(BaseModel):
@@ -73,9 +82,17 @@ class AccountCreatedResponse(BaseModel):
     created_at: str
 
 
+class PermissionCheckResponse(BaseModel):
+    name: str
+    purpose: str
+    ok: bool
+    error: str | None = None
+
+
 class HealthCheckResponse(BaseModel):
     ok: bool
     error: str | None = None
+    checks: list[PermissionCheckResponse] = []
 
 
 class SyncTriggerResponse(BaseModel):

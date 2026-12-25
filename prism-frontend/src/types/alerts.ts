@@ -48,7 +48,6 @@ export interface AlertListParams {
   page?: number;
   size?: number;
   type?: string;
-  acknowledged?: boolean;
 }
 
 export interface AlertCountResponse {

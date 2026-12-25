@@ -1,43 +1,25 @@
-/** PRISM FinOps — virtual tag rule types. */
+/** PRISM FinOps — allocation rule types (the API calls them virtual tags). */
 
-export type ConditionType =
-  | 'service_contains'
-  | 'tag_equals'
-  | 'account_is'
-  | 'provider_is';
+export type RuleField = 'service' | 'account_id' | 'provider' | 'region';
+export type RuleOperator = 'contains' | 'equals' | 'starts_with';
 
-export interface VirtualTagRule {
-  id: string;
-  priority: number;
+export interface RuleCondition {
+  field: RuleField;
+  operator: RuleOperator;
+  value: string;
+}
+
+export interface AllocationRuleInput {
+  name: string;
   tag_key: string;
   tag_value: string;
-  condition_type: ConditionType;
-  condition_value: string;
-  created_at: string;
+  conditions: RuleCondition[];
 }
 
-export interface VirtualTagAudit {
+export interface AllocationRule extends Omit<AllocationRuleInput, 'conditions'> {
   id: string;
-  rule_id: string;
-  rule_tag_key: string;
-  applied_by: string;
-  applied_at: string;
-  rows_processed: number;
-  rows_updated: number;
-  status: string;
-  duration_ms?: number;
-}
-
-export interface CreateVirtualTagRuleRequest {
+  /** Lower runs first; the first matching rule for a tag wins. */
   priority: number;
-  tag_key: string;
-  tag_value: string;
-  condition_type: ConditionType;
-  condition_value: string;
-}
-
-export type UpdateVirtualTagRuleRequest = Partial<CreateVirtualTagRuleRequest>;
-
-export interface ReorderVirtualTagRulesRequest {
-  ordered_ids: string[];
+  // Rules created through the API can use fields and operators this form does not offer.
+  conditions: { field?: string; operator?: string; op?: string; value?: string }[];
 }

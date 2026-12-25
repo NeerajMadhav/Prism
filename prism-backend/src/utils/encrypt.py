@@ -2,6 +2,7 @@
 
 import os
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from src.config.settings import get_settings
@@ -24,8 +25,13 @@ def aes_encrypt(plaintext: str) -> str:
 
 def aes_decrypt(token_hex: str) -> str:
     """Decrypt hex token produced by aes_encrypt."""
-    raw = bytes.fromhex(token_hex)
-    nonce, ciphertext = raw[:12], raw[12:]
     aesgcm = AESGCM(_get_key())
-    plaintext = aesgcm.decrypt(nonce, ciphertext, None)
-    return plaintext.decode("utf-8")
+    try:
+        raw = bytes.fromhex(token_hex)
+        return aesgcm.decrypt(raw[:12], raw[12:], None).decode("utf-8")
+    except (ValueError, InvalidTag) as exc:
+        # Shown to admins as the sync error, so it says what to do.
+        raise ValueError(
+            "The saved credentials cannot be read, usually because ENCRYPTION_KEY changed. "
+            "Enter the credentials again."
+        ) from exc

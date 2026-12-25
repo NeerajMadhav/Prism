@@ -40,7 +40,9 @@ export const mockCostSummary = {
   view: 'unblended',
   total_usd: 12453.2,
   total_amortized_usd: 12000,
+  comparable_usd: 12100,
   prev_month_total_usd: 11000,
+  change_pct: 10,
   data_as_of: '2026-11-12',
   by_provider: [{ provider: 'aws', total_usd: 12453.2 }],
 };

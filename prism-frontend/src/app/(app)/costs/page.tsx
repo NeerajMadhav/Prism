@@ -1,181 +1,232 @@
-﻿/** PRISM FinOps — costs explorer with clear day-wise + provider breakdown. */
+/** PRISM FinOps — cost explorer for one billing month. */
 
 'use client';
 
-import { useMemo } from 'react';
+import { Download } from 'lucide-react';
+import { useState } from 'react';
 
+import { BarList } from '@/components/charts/BarList';
+import { DailySpendChart } from '@/components/charts/DailySpendChart';
 import { DataCard } from '@/components/common/DataCard';
+import { DataFreshness } from '@/components/common/DataFreshness';
 import { DeltaBadge } from '@/components/common/DeltaBadge';
 import { EmptyState } from '@/components/common/EmptyState';
-import { ErrorState } from '@/components/common/ErrorState';
-import { EstimatedBadge } from '@/components/common/EstimatedBadge';
-import { LoadingSkeleton } from '@/components/common/LoadingSkeleton';
+import { MonthPicker } from '@/components/common/MonthPicker';
 import { PageHeader } from '@/components/common/PageHeader';
+import { Panel } from '@/components/common/Panel';
 import { ProviderBadge } from '@/components/common/ProviderBadge';
+import { QueryView } from '@/components/common/QueryView';
+import { SelectMenu, type SelectOption } from '@/components/common/SelectMenu';
+import { Button } from '@/components/ui/button';
 import {
-  useCostSummary,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useAccounts } from '@/lib/hooks/useAccounts';
+import {
+  useCostsByAccount,
   useCostsByDay,
-  useTopServices,
+  useCostsByService,
+  useCostSummary,
+  useExportCosts,
 } from '@/lib/hooks/useCosts';
 import { useOrg } from '@/lib/hooks/useOrg';
-import { formatCurrency } from '@/lib/utils/currency';
-import { ALL_PROVIDERS, getProviderLabel } from '@/lib/utils/providers';
+import { useMonth, useUiStore } from '@/lib/store/uiStore';
+import { formatUsd } from '@/lib/utils/currency';
+import { currentMonth, formatDay, formatMonth } from '@/lib/utils/dates';
+import { ALL_PROVIDERS, getProviderColor, getProviderLabel } from '@/lib/utils/providers';
 import type { Provider } from '@/types/api';
+import type { CostView } from '@/types/costs';
 
+const VIEW_OPTIONS: SelectOption<CostView>[] = [
+  { value: 'unblended', label: 'As billed' },
+  { value: 'amortized', label: 'Amortized' },
+];
 export default function CostsPage() {
-  const org = useOrg();
-  const orgId = org?.id ?? '';
-  const currency = org?.currency ?? 'USD';
-  const summary = useCostSummary(orgId);
-  const byDay = useCostsByDay(orgId);
-  const services = useTopServices(orgId);
-  const loading = summary.isLoading || byDay.isLoading || services.isLoading;
+  const orgId = useOrg()?.id ?? '';
+  const view = useUiStore((s) => s.costView);
+  const setView = useUiStore((s) => s.setCostView);
+  const [month, setMonth] = useMonth();
+  const [provider, setProvider] = useState<Provider | 'all'>('all');
 
-  const activeProviders = useMemo(() => {
-    const seen = new Set<Provider>();
-    for (const day of byDay.data ?? []) {
-      for (const provider of ALL_PROVIDERS) {
-        if ((day.by_provider?.[provider] ?? 0) > 0) {
-          seen.add(provider);
-        }
-      }
-    }
-    if (seen.size === 0) {
-      for (const svc of services.data ?? []) {
-        seen.add(svc.provider);
-      }
-    }
-    return ALL_PROVIDERS.filter((p) => seen.has(p));
-  }, [byDay.data, services.data]);
+  const [accountId, setAccountId] = useState('all');
+  const accounts = useAccounts(orgId).data?.items ?? [];
+  const choices = accounts.filter((a) => provider === 'all' || a.provider === provider);
 
-  const providersForTable = activeProviders.length > 0 ? activeProviders : (['aws'] as Provider[]);
+  const params = {
+    start: `${month}-01`,
+    view,
+    provider: provider === 'all' ? undefined : provider,
+    account_id: accountId === 'all' ? undefined : accountId,
+  };
+  const summary = useCostSummary(orgId, params);
+  const services = useCostsByService(orgId, params);
+  const byDay = useCostsByDay(orgId, params);
+  const byAccount = useCostsByAccount(orgId, params);
+  const exportCosts = useExportCosts(orgId);
+
+  const rows = services.data ?? [];
+  const days = byDay.data ?? [];
+  const total = summary.data?.total;
+  const spendDays = days.filter((day) => day.total !== 0);
+  // Days still filling up would pull the average down.
+  const fullDays = spendDays.filter((day) => day.pending.length === 0);
+  const peak = spendDays.reduce<(typeof days)[number] | null>(
+    (max, day) => (max === null || day.total > max.total ? day : max),
+    null,
+  );
 
   return (
-    <div className="animate-slide-up space-y-6">
-      <PageHeader
-        title="Costs"
-        description="Day-by-day cloud spend (UTC calendar days). AWS, Azure, and GCP shown as separate columns when present."
-      />
-      {!orgId ? (
-        <EmptyState title="No organization" message="Sign in again if this persists." />
-      ) : null}
-      {orgId && loading ? <LoadingSkeleton variant="kpi-row" /> : null}
-      {orgId && (summary.isError || byDay.isError || services.isError) ? (
-        <ErrorState
-          error={summary.error ?? byDay.error ?? services.error}
-          retry={() => {
-            void summary.refetch();
-            void byDay.refetch();
-            void services.refetch();
+    <>
+      <PageHeader title="Costs" description="Billing days are UTC. Amounts are in US dollars." />
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <MonthPicker value={month} onChange={setMonth} />
+        <SelectMenu
+          label="Provider"
+          value={provider}
+          options={[
+            { value: 'all', label: 'All providers' },
+            ...ALL_PROVIDERS.filter((p) => accounts.some((a) => a.provider === p)).map((p) => ({
+              value: p,
+              label: getProviderLabel(p),
+            })),
+          ]}
+          onChange={(next) => {
+            setProvider(next);
+            setAccountId('all');
           }}
         />
-      ) : null}
-
-      {orgId && summary.data ? (
-        <div className="grid gap-4 sm:grid-cols-2">
+        {accounts.length > 1 ? (
+          <SelectMenu
+            label="Account"
+            value={accountId}
+            options={[
+              { value: 'all', label: 'All accounts' },
+              ...choices.map((a) => ({ value: a.id, label: a.name })),
+            ]}
+            onChange={setAccountId}
+          />
+        ) : null}
+        <SelectMenu label="Cost type" value={view} options={VIEW_OPTIONS} onChange={setView} />
+      </div>
+      <DataFreshness rows={summary.data?.freshness} className="-mt-3 mb-4" />
+      <div className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-3">
           <DataCard
-            title="Month-to-date"
-            value={formatCurrency(summary.data.total, summary.data.currency)}
+            title={formatMonth(month)}
+            value={total === undefined ? '–' : formatUsd(total)}
             subtitle={
-              <div className="flex items-center gap-2">
-                <DeltaBadge pct={summary.data.mom_pct} />
-                <EstimatedBadge show={summary.data.is_estimate} />
-              </div>
+              summary.data?.mom_pct != null ? (
+                <span className="flex items-center gap-1.5">
+                  <DeltaBadge pct={summary.data.mom_pct} />
+                  {month === currentMonth() ? 'vs same days last month' : 'vs the month before'}
+                </span>
+              ) : null
             }
           />
           <DataCard
-            title="Days with spend"
-            value={(byDay.data ?? []).filter((d) => d.total > 0).length}
-            subtitle="UTC billing days this month"
+            title="Average per day"
+            value={
+              fullDays.length > 0
+                ? formatUsd(fullDays.reduce((sum, day) => sum + day.total, 0) / fullDays.length)
+                : '–'
+            }
+            subtitle={`Over ${fullDays.length} complete ${fullDays.length === 1 ? 'day' : 'days'}`}
+          />
+          <DataCard
+            title="Highest day"
+            value={peak ? formatUsd(peak.total) : '–'}
+            subtitle={peak ? formatDay(peak.date, 'EEEE, MMM d') : 'No spend'}
           />
         </div>
-      ) : null}
-
-      {orgId && byDay.data && byDay.data.length === 0 ? (
-        <EmptyState
-          title="No daily cost series"
-          message="Connect a cloud account and sync billing to see day-wise spend."
-        />
-      ) : null}
-
-      {orgId && byDay.data && byDay.data.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-muted-foreground">
-              Daily spend by provider (UTC)
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {providersForTable.map((provider) => (
-                <ProviderBadge key={provider} provider={provider} />
-              ))}
-            </div>
-          </div>
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[32rem] text-left text-sm">
-              <thead className="border-b bg-muted/40 text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-2 font-medium">Date</th>
-                  {providersForTable.map((provider) => (
-                    <th key={provider} className="px-4 py-2 font-medium">
-                      {getProviderLabel(provider)}
-                    </th>
+        <QueryView query={byDay} skeleton="chart">
+          {(data) => <DailySpendChart days={data} />}
+        </QueryView>
+        {(byAccount.data?.length ?? 0) > 1 ? (
+          <Panel title="Accounts">
+            <BarList
+              share
+              items={(byAccount.data ?? []).map((row) => ({
+                key: row.account_id,
+                label: row.is_active ? row.name : `${row.name} (disconnected)`,
+                value: row.total,
+                color: getProviderColor(row.provider),
+              }))}
+            />
+          </Panel>
+        ) : null}
+        <Panel
+          title="Services"
+          description={
+            month === currentMonth()
+              ? 'Change compares complete days with the same days last month.'
+              : 'Change compares with the month before.'
+          }
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={rows.length === 0 || exportCosts.isPending}
+              title="Every daily cost line, in the FinOps FOCUS format"
+              onClick={() => exportCosts.mutate(params)}
+            >
+              <Download aria-hidden />
+              {exportCosts.isPending ? 'Preparing…' : 'Export CSV'}
+            </Button>
+          }
+          flush
+        >
+          <QueryView
+            query={services}
+            skeleton="table"
+            isEmpty={() => rows.length === 0}
+            empty={
+              <EmptyState
+                title={`No spend in ${formatMonth(month)}`}
+                message="Pick another month, or check that your cloud accounts are syncing."
+              />
+            }
+          >
+            {() => (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Service</TableHead>
+                    <TableHead className="hidden sm:table-cell">Provider</TableHead>
+                    <TableHead className="text-right">Change</TableHead>
+                    <TableHead className="pr-5 text-right">Cost</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((row) => (
+                    <TableRow key={`${row.provider}:${row.service}`}>
+                      <TableCell
+                        className="max-w-36 truncate pl-5 font-medium sm:max-w-80"
+                        title={row.service}
+                      >
+                        {row.service}
+                      </TableCell>
+                      <TableCell className="hidden sm:table-cell">
+                        <ProviderBadge provider={row.provider} />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <DeltaBadge pct={row.mom_pct} unknown={!row.has_complete_days} />
+                      </TableCell>
+                      <TableCell className="pr-5 text-right font-medium tabular-nums">
+                        {formatUsd(row.total)}
+                      </TableCell>
+                    </TableRow>
                   ))}
-                  <th className="px-4 py-2 font-medium">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {[...byDay.data].reverse().map((day) => (
-                  <tr key={day.date} className="hover:bg-muted/20">
-                    <td className="px-4 py-2 font-mono tabular-nums">{day.date}</td>
-                    {providersForTable.map((provider) => (
-                      <td key={provider} className="px-4 py-2 font-mono tabular-nums">
-                        {formatCurrency(day.by_provider?.[provider] ?? 0, currency)}
-                      </td>
-                    ))}
-                    <td className="px-4 py-2 font-mono tabular-nums font-medium">
-                      {formatCurrency(day.total, currency)}
-                      {day.is_estimate ? (
-                        <span className="ml-2 text-xs text-muted-foreground">est.</span>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Each row is one UTC calendar day. Provider columns stay aligned so AWS, Azure, and GCP
-            are comparable side by side.
-          </p>
-        </section>
-      ) : null}
-
-      {orgId && services.data && services.data.length === 0 && (byDay.data?.length ?? 0) === 0 ? (
-        <EmptyState title="No cost data" message="Connect an account to ingest billing." />
-      ) : null}
-      {orgId && services.data && services.data.length > 0 ? (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted-foreground">Top services</h2>
-          <div className="rounded-lg border">
-            <ul className="divide-y text-sm">
-              {services.data.map((svc) => (
-                <li
-                  key={`${svc.provider}-${svc.service}`}
-                  className="flex items-center justify-between gap-3 px-4 py-3"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <ProviderBadge provider={svc.provider} />
-                    <span className="truncate">{svc.service}</span>
-                  </div>
-                  <span className="shrink-0 font-mono">
-                    {formatCurrency(svc.total, currency)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      ) : null}
-    </div>
+                </TableBody>
+              </Table>
+            )}
+          </QueryView>
+        </Panel>
+      </div>
+    </>
   );
 }

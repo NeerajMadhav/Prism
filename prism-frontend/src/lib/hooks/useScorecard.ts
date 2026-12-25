@@ -14,12 +14,3 @@ export function useScorecard(orgId: string) {
     staleTime: STALE_TIMES.scorecard,
   });
 }
-
-export function useExecutiveScorecard(orgId: string) {
-  return useQuery({
-    queryKey: queryKeys.scorecard.executive(orgId),
-    queryFn: () => scorecardApi.getExecutive(orgId),
-    enabled: Boolean(orgId),
-    staleTime: STALE_TIMES.scorecard,
-  });
-}

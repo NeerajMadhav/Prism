@@ -23,6 +23,9 @@ globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserv
 globalThis.IntersectionObserver =
   IntersectionObserverStub as unknown as typeof IntersectionObserver;
 
+// The test DOM has no layout, so it lacks this one.
+Element.prototype.scrollIntoView = () => {};
+
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({

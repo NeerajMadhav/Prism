@@ -1,66 +1,86 @@
 @import "tailwindcss";
 
+/* `dark:` follows the theme switch in the app, not the operating system. */
+@custom-variant dark (&:is(.dark *));
+
+/* Neutral surfaces, one accent. Color is otherwise reserved for providers and status. */
 :root {
-  --background: #f9fafb;
-  --foreground: #111827;
+  --background: #f7f8fa;
+  --foreground: #16181d;
   --card: #ffffff;
-  --card-foreground: #111827;
+  --card-foreground: #16181d;
   --popover: #ffffff;
-  --popover-foreground: #111827;
-  --primary: #6366f1;
+  --popover-foreground: #16181d;
+  --primary: #4338ca;
   --primary-foreground: #ffffff;
-  --secondary: #f3f4f6;
-  --secondary-foreground: #374151;
-  --muted: #f3f4f6;
-  --muted-foreground: #6b7280;
-  --accent: #eef2ff;
-  --accent-foreground: #4338ca;
-  --destructive: #ef4444;
+  --secondary: #f0f1f4;
+  --secondary-foreground: #30343d;
+  --muted: #f0f1f4;
+  --muted-foreground: #5d6470;
+  --accent: #eeeffc;
+  --accent-foreground: #3730a3;
+  --destructive: #c42b2b;
   --destructive-foreground: #ffffff;
-  --border: #e5e7eb;
-  --input: #e5e7eb;
+  --border: #e3e5ea;
+  --input: #d3d6dd;
   --ring: #6366f1;
   --radius: 0.5rem;
-  --sidebar: #111827;
-  --sidebar-foreground: #f9fafb;
-  --sidebar-accent: #1f2937;
-  --sidebar-border: #1f2937;
-  --success: #22c55e;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --aws: #ff9900;
-  --azure: #0078d4;
-  --gcp: #34a853;
-  --brand-50: #eef2ff;
-  --brand-100: #e0e7ff;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #454b57;
+  --sidebar-accent: #eeeffc;
+  --sidebar-border: #e3e5ea;
+  --success: #15763a;
+  --warning: #a3580a;
+  --danger: #c42b2b;
+  --provider-azure: #257de0;
+  --provider-aws: #f47230;
+  --provider-gcp: #00b894;
+  --provider-snowflake: #6a4ce2;
+  --provider-oracle: #eb0a29;
+  --provider-databricks: #777604;
+  --provider-openai: #bc8bcd;
+  --provider-anthropic: #d716af;
+  --brand-50: #eeeffc;
+  --brand-100: #e0e2fa;
   --brand-500: #6366f1;
   --brand-600: #4f46e5;
   --brand-700: #4338ca;
 }
 
 .dark {
-  --background: #0f172a;
-  --foreground: #f8fafc;
-  --card: #1e293b;
-  --card-foreground: #f8fafc;
-  --popover: #1e293b;
-  --popover-foreground: #f8fafc;
-  --primary: #818cf8;
-  --primary-foreground: #0f172a;
-  --secondary: #334155;
-  --secondary-foreground: #f8fafc;
-  --muted: #334155;
-  --muted-foreground: #94a3b8;
-  --accent: #312e81;
-  --accent-foreground: #e0e7ff;
-  --destructive: #f87171;
-  --border: #334155;
-  --input: #334155;
+  --background: #0e0f12;
+  --foreground: #eef0f3;
+  --card: #18181b;
+  --card-foreground: #eef0f3;
+  --popover: #1e1f23;
+  --popover-foreground: #eef0f3;
+  --primary: #a5b0fb;
+  --primary-foreground: #14152b;
+  --secondary: #27282d;
+  --secondary-foreground: #eef0f3;
+  --muted: #27282d;
+  --muted-foreground: #a0a5b0;
+  --accent: #26284a;
+  --accent-foreground: #d5d9fe;
+  --destructive: #f58080;
+  --border: #2d2f35;
+  --input: #3d4048;
   --ring: #818cf8;
-  --sidebar: #020617;
-  --sidebar-foreground: #f8fafc;
-  --sidebar-accent: #1e293b;
-  --sidebar-border: #1e293b;
+  --sidebar: #141518;
+  --sidebar-foreground: #b6bac4;
+  --sidebar-accent: #26284a;
+  --sidebar-border: #2d2f35;
+  --success: #5fd08a;
+  --warning: #f2b04e;
+  --danger: #f58080;
+  --provider-azure: #338ced;
+  --provider-aws: #e76624;
+  --provider-gcp: #00a888;
+  --provider-snowflake: #9887ef;
+  --provider-oracle: #de5e82;
+  --provider-databricks: #a78b0e;
+  --provider-openai: #ab449a;
+  --provider-anthropic: #e645e1;
 }
 
 @theme inline {
@@ -90,9 +110,6 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
-  --color-aws: var(--aws);
-  --color-azure: var(--azure);
-  --color-gcp: var(--gcp);
   --color-brand-50: var(--brand-50);
   --color-brand-100: var(--brand-100);
   --color-brand-500: var(--brand-500);
@@ -141,7 +158,7 @@
 
 @layer utilities {
   .animate-shimmer {
-    background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+    background: linear-gradient(90deg, var(--muted) 25%, var(--border) 50%, var(--muted) 75%);
     background-size: 200% 100%;
     animation: shimmer 1.4s ease-in-out infinite;
   }

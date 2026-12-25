@@ -1,6 +1,6 @@
 /** PRISM FinOps — optimization recommendation types. */
 
-import type { Provider } from '@/types/api';
+import type { Paginated, Provider } from '@/types/api';
 
 export type RecStatus = 'open' | 'implemented' | 'rejected' | 'archived';
 
@@ -10,7 +10,9 @@ export interface Recommendation {
   id: string;
   title: string;
   description: string;
-  provider: Provider;
+  /** Absent when the advice covers the whole organization. */
+  provider?: Provider;
+  account_name?: string;
   region?: string;
   service: string;
   type: string;
@@ -24,6 +26,11 @@ export interface Recommendation {
 export interface RecommendationListParams {
   status?: RecStatus;
   provider?: Provider;
-  min_savings?: number;
-  confidence?: RecConfidence;
+  page?: number;
+  size?: number;
+}
+
+/** A page of recommendations plus the total of everything still open. */
+export interface RecommendationPage extends Paginated<Recommendation> {
+  open_savings: number;
 }

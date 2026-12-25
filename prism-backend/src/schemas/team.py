@@ -1,5 +1,7 @@
 """Team management schemas."""
 
+from uuid import UUID
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from src.schemas.auth import _validate_password
@@ -32,9 +34,12 @@ class InviteRequest(BaseModel):
         return v
 
 
-class AcceptInviteRequest(BaseModel):
-    token: str
-    org_id: str
+class InviteLookupRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+    org_id: UUID
+
+
+class AcceptInviteRequest(InviteLookupRequest):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     password: str | None = None
 
@@ -60,6 +65,10 @@ class ChangeRoleRequest(BaseModel):
 class InviteCreatedResponse(BaseModel):
     message: str
     invite_id: str
+    email_sent: bool
+    # Only set when the email could not be sent. The link proves control of the address, so
+    # the admin sees it only when they are the only one who can deliver it.
+    invite_url: str | None = None
 
 
 class MessageResponse(BaseModel):

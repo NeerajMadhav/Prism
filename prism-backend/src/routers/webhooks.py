@@ -1,14 +1,17 @@
 """Outbound webhook configuration routes."""
 
+import asyncio
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
+from src.middleware.rate_limit import limiter
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
 from src.services.webhook_service import OutboundWebhookService
 from src.types.models import UserContext
 from src.utils.encrypt import aes_encrypt
@@ -21,13 +24,13 @@ ALLOWED_EVENTS = {"alert.fired", "sync.complete", "forecast.updated", "report.se
 
 
 class WebhookCreate(BaseModel):
-    url: str
-    events: list[str] = Field(min_length=1)
+    url: str = Field(min_length=1, max_length=2048)
+    events: list[str] = Field(min_length=1, max_length=50)
 
 
 class WebhookUpdate(BaseModel):
-    url: str | None = None
-    events: list[str] | None = None
+    url: str | None = Field(default=None, max_length=2048)
+    events: list[str] | None = Field(default=None, max_length=50)
     is_active: bool | None = None
 
 
@@ -59,10 +62,10 @@ async def list_webhooks(
 async def create_webhook(
     body: WebhookCreate,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
-    validate_webhook_url(body.url)
+    await asyncio.to_thread(validate_webhook_url, body.url)
     invalid = set(body.events) - ALLOWED_EVENTS
     if invalid:
         raise AppError(f"Invalid events: {', '.join(sorted(invalid))}", status_code=400)
@@ -78,6 +81,7 @@ async def create_webhook(
         aes_encrypt(signing_secret),
         body.events,
     )
+    await audit.record(db, org["id"], "webhook.created", user=user)
     return {
         "id": str(row["id"]),
         "url": row["url"],
@@ -91,11 +95,11 @@ async def update_webhook(
     webhook_id: UUID,
     body: WebhookUpdate,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     if body.url:
-        validate_webhook_url(body.url)
+        await asyncio.to_thread(validate_webhook_url, body.url)
     if body.events:
         invalid = set(body.events) - ALLOWED_EVENTS
         if invalid:
@@ -117,6 +121,7 @@ async def update_webhook(
     )
     if row is None:
         raise AppError("Webhook not found", status_code=404)
+    await audit.record(db, org["id"], "webhook.updated", user=user)
     return {"id": str(row["id"]), "url": row["url"], "events": row["events"], "is_active": row["is_active"]}
 
 
@@ -124,15 +129,18 @@ async def update_webhook(
 async def delete_webhook(
     webhook_id: UUID,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     await db.execute("DELETE FROM outbound_webhooks WHERE id = $1 AND org_id = $2", webhook_id, org["id"])
+    await audit.record(db, org["id"], "webhook.deleted", user=user)
     return {"message": "Webhook deleted"}
 
 
 @router.post("/{webhook_id}/test")
+@limiter.limit("10/minute")
 async def test_webhook(
+    request: Request,
     webhook_id: UUID,
     org: dict = Depends(get_org_access),
     _: UserContext = Depends(require_role("admin")),

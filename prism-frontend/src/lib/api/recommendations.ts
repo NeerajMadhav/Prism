@@ -2,12 +2,13 @@
 
 import { apiClient } from '@/lib/api/client';
 import { normalizePaginated, type BackendPaginated } from '@/lib/api/normalize';
-import type { Paginated, Provider } from '@/types/api';
+import type { Provider } from '@/types/api';
 import type {
   RecConfidence,
   RecStatus,
   Recommendation,
   RecommendationListParams,
+  RecommendationPage,
 } from '@/types/recommendations';
 
 interface BackendRecommendation {
@@ -20,7 +21,8 @@ interface BackendRecommendation {
   status: string;
   created_at: string;
   metadata?: { provider?: string; region?: string; service?: string };
-  provider?: string;
+  provider?: string | null;
+  account_name?: string | null;
   service?: string;
   region?: string;
 }
@@ -45,12 +47,13 @@ function asStatus(value: string): RecStatus {
 /** Maps backend recommendation rows into UI `Recommendation`. */
 export function normalizeRecommendation(row: BackendRecommendation): Recommendation {
   const meta = row.metadata ?? {};
-  const provider = (row.provider ?? meta.provider ?? 'aws') as Provider;
+  const provider = (row.provider ?? meta.provider ?? undefined) as Provider | undefined;
   return {
     id: row.id,
     title: row.title,
     description: row.description ?? '',
     provider,
+    account_name: row.account_name ?? undefined,
     region: row.region ?? meta.region,
     service: row.service ?? meta.service ?? row.type,
     type: row.type,
@@ -65,18 +68,31 @@ export function normalizeRecommendation(row: BackendRecommendation): Recommendat
 export async function list(
   orgId: string,
   params?: RecommendationListParams,
-): Promise<Paginated<Recommendation>> {
-  const query: Record<string, string | number> = {};
-  if (params?.status) query.status = params.status;
-  if (params?.provider) query.provider = params.provider;
-  if (params?.confidence) query.confidence = params.confidence;
-  if (params?.min_savings !== undefined) query.min_savings = params.min_savings;
-
+): Promise<RecommendationPage> {
   const { data } = await apiClient.get<
-    BackendPaginated<BackendRecommendation> | BackendRecommendation[]
-  >(`/orgs/${orgId}/recommendations`, { params: query });
+    BackendPaginated<BackendRecommendation> & { open_savings_usd: number }
+  >(`/orgs/${orgId}/recommendations`, {
+    params: {
+      status: params?.status,
+      provider: params?.provider,
+      page: params?.page,
+      limit: params?.size,
+    },
+  });
   const page = normalizePaginated(data);
-  return { ...page, items: page.items.map(normalizeRecommendation) };
+  return {
+    ...page,
+    items: page.items.map(normalizeRecommendation),
+    open_savings: data.open_savings_usd,
+  };
+}
+
+/** Recomputes recommendations from the stored cost data. */
+export async function refresh(orgId: string): Promise<{ created: number }> {
+  const { data } = await apiClient.post<{ created: number }>(
+    `/orgs/${orgId}/recommendations/refresh`,
+  );
+  return data;
 }
 
 /** Updates recommendation workflow status. */
@@ -84,15 +100,6 @@ export async function updateStatus(
   orgId: string,
   recId: string,
   status: RecStatus,
-): Promise<Recommendation> {
-  const { data } = await apiClient.put<BackendRecommendation>(
-    `/orgs/${orgId}/recommendations/${recId}/status`,
-    { status },
-  );
-  return normalizeRecommendation({
-    ...data,
-    description: data.description ?? '',
-    created_at: data.created_at ?? new Date().toISOString(),
-    type: data.type ?? 'unknown',
-  });
+): Promise<void> {
+  await apiClient.put(`/orgs/${orgId}/recommendations/${recId}/status`, { status });
 }

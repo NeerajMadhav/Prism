@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeMomPct, normalizePaginated } from '@/lib/api/normalize';
+import { normalizePaginated } from '@/lib/api/normalize';
 
 describe('normalizePaginated', () => {
   it('maps backend {data,pagination} to {items,total,page,size}', () => {
@@ -28,15 +28,5 @@ describe('normalizePaginated', () => {
 
   it('wraps bare arrays', () => {
     expect(normalizePaginated([{ a: 1 }]).total).toBe(1);
-  });
-});
-
-describe('computeMomPct', () => {
-  it('returns percent change', () => {
-    expect(computeMomPct(110, 100)).toBeCloseTo(10);
-  });
-
-  it('returns null when previous is zero and current positive', () => {
-    expect(computeMomPct(10, 0)).toBeNull();
   });
 });

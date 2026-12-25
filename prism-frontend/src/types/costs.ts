@@ -12,21 +12,31 @@ export interface CostQueryParams {
   account_id?: string;
 }
 
+/** Up to which day of the viewed month a provider's costs are complete. */
+export interface ProviderFreshness {
+  provider: Provider;
+  complete_through: string | null;
+  is_complete: boolean;
+  /** How long this provider needs, in a sentence. */
+  delay: string;
+}
+
 export interface CostSummary {
   total: number;
   mom_pct: number | null;
   mom_abs: number | null;
-  is_estimate: boolean;
   data_as_of: string | null;
+  freshness: ProviderFreshness[];
   currency: string;
-  provider?: Provider;
+  by_provider: { provider: Provider; total: number }[];
 }
 
 export interface CostByDay {
   date: string;
   total: number;
-  by_provider: Record<Provider, number>;
-  is_estimate: boolean;
+  by_provider: Partial<Record<Provider, number>>;
+  /** Providers whose costs for this day are missing or can still rise. */
+  pending: Provider[];
 }
 
 export interface CostByService {
@@ -35,12 +45,22 @@ export interface CostByService {
   total: number;
   mom_pct: number | null;
   mom_abs: number | null;
-  trend: number[];
+  /** False until a day of the month is complete. */
+  has_complete_days: boolean;
+}
+
+export interface CostByAccount {
+  account_id: string;
+  name: string;
+  provider: Provider;
+  is_active: boolean;
+  total: number;
+  mom_pct: number | null;
 }
 
 export interface CostByTag {
-  tag_key: string;
-  tag_value: string;
+  /** Null for spend that nobody is assigned yet. */
+  tag_value: string | null;
   total: number;
   pct_of_total: number;
 }

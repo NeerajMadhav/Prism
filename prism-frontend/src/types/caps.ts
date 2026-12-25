@@ -14,7 +14,6 @@ export interface BudgetCap {
   amount: number;
   currency: string;
   period: string;
-  thresholds: number[];
   current_spend: number;
   pct_used: number;
   next_threshold: number | null;
@@ -29,7 +28,6 @@ export interface CreateCapRequest {
   service?: string;
   account_id?: string;
   amount: number;
-  thresholds: number[];
 }
 
 export type UpdateCapRequest = Partial<CreateCapRequest>;

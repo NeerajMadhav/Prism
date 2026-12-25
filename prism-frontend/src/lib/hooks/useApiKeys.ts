@@ -25,7 +25,7 @@ export function useCreateApiKey(orgId: string) {
     mutationFn: (body: CreateApiKeyRequest) => apiKeysApi.create(orgId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys.all(orgId) });
-      toast.success('API key created — copy it now');
+      toast.success('API key created');
     },
     onError: (error) => handleApiError(error),
   });
@@ -38,7 +38,7 @@ export function useRevokeApiKey(orgId: string) {
     mutationFn: (keyId: string) => apiKeysApi.revoke(orgId, keyId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys.all(orgId) });
-      toast.success('API key revoked');
+      toast.success('API key deleted');
     },
     onError: (error) => handleApiError(error),
   });

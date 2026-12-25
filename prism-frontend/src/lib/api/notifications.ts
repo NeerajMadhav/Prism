@@ -1,8 +1,9 @@
 /** PRISM FinOps — notification settings API module. */
 
 import { apiClient } from '@/lib/api/client';
-import type { MessageResponse } from '@/types/auth';
 import type {
+  ChannelTestResult,
+  NotificationChannel,
   NotificationSettings,
   UpdateNotificationSettings,
 } from '@/types/notifications';
@@ -27,26 +28,13 @@ export async function update(
   return data;
 }
 
-/** Sends a test email notification. */
-export async function testEmail(orgId: string): Promise<MessageResponse> {
-  const { data } = await apiClient.post<MessageResponse>(
-    `/orgs/${orgId}/notifications/test-email`,
-  );
-  return data;
-}
-
-/** Sends a test Microsoft Teams notification. */
-export async function testTeams(orgId: string): Promise<MessageResponse> {
-  const { data } = await apiClient.post<MessageResponse>(
-    `/orgs/${orgId}/notifications/test-teams`,
-  );
-  return data;
-}
-
-/** Sends a test Slack notification. */
-export async function testSlack(orgId: string): Promise<MessageResponse> {
-  const { data } = await apiClient.post<MessageResponse>(
-    `/orgs/${orgId}/notifications/test-slack`,
+/** Sends a test message through one channel. */
+export async function testChannel(
+  orgId: string,
+  channel: NotificationChannel,
+): Promise<ChannelTestResult> {
+  const { data } = await apiClient.post<ChannelTestResult>(
+    `/orgs/${orgId}/notifications/test/${channel}`,
   );
   return data;
 }

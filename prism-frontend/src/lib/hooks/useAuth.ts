@@ -26,9 +26,24 @@ import type {
   LoginRequest,
   ResetPasswordRequest,
   SignupRequest,
+  TokenResponse,
   UpdateProfileRequest,
   VerifyEmailRequest,
 } from '@/types/auth';
+
+/** Renews the access token shortly before it expires, again and again. */
+function keepFresh(accessToken: string): void {
+  scheduleProactiveRefresh(accessToken, () => {
+    // A failure here is retried by the 401 handler on the next request.
+    void refreshAccessToken().then(keepFresh, () => undefined);
+  });
+}
+
+/** Stores new tokens and keeps them fresh; every way of signing in goes through here. */
+function startSession(tokens: TokenResponse): void {
+  setTokens(tokens.access_token, tokens.refresh_token);
+  keepFresh(tokens.access_token);
+}
 
 /** Current user session query. */
 export function useMe(enabled = true) {
@@ -55,17 +70,15 @@ export function useLogin() {
   return useMutation({
     mutationFn: (body: LoginRequest) => authApi.login(body),
     onSuccess: (data) => {
-      setTokens(data.access_token, data.refresh_token);
-      scheduleProactiveRefresh(data.access_token, () => {
-        void refreshAccessToken();
-      });
+      startSession(data);
+      // Joining by invite can sign in over somebody else's session; drop what they had loaded.
+      queryClient.clear();
       setAuth(data.user, data.org, data.role);
-      void queryClient.invalidateQueries({ queryKey: qk.me() });
       const params = new URLSearchParams(window.location.search);
       const from = safeRedirectPath(params.get('from'), ROUTES.dashboard);
       router.replace(from);
     },
-    onError: (error) => handleApiError(error, 'Invalid email or password'),
+    // The form shows the error: `handleApiError` stays silent on 401, the wrong-password case.
   });
 }
 
@@ -159,16 +172,62 @@ export function useUpdateMe() {
 
 /** Change password for the signed-in user. */
 export function useChangePassword() {
+  const router = useRouter();
+  const clear = useAuthStore((s) => s.clear);
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: ChangePasswordRequest) => authApi.changePassword(body),
-    onSuccess: (data) => {
-      toast.success(data.message || 'Password changed');
+    onSuccess: () => {
+      // The server ended every session, this one included.
+      clearTokens();
+      clear();
+      queryClient.clear();
+      wsClient.disconnect(true);
+      router.replace(`${ROUTES.login}?reset=1`);
     },
     onError: (error) => handleApiError(error),
   });
 }
 
-/** Exchange Google OAuth code. */
+/** Single sign-on options offered on the login page. */
+export function useSignInProviders() {
+  return useQuery({
+    queryKey: [...qk.root, 'sign-in-providers'],
+    queryFn: authApi.getSignInProviders,
+    staleTime: Infinity,
+  });
+}
+
+/** Organizations the user can switch between. */
+export function useMyOrgs() {
+  return useQuery({
+    queryKey: [...qk.me(), 'orgs'],
+    queryFn: authApi.listMyOrgs,
+    staleTime: STALE_TIMES.me,
+  });
+}
+
+/** Moves the session to another organization. */
+export function useSwitchOrg() {
+  const router = useRouter();
+  const setAuth = useAuthStore((s) => s.setAuth);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (orgId: string) => {
+      startSession(await authApi.switchOrg(orgId));
+      return authApi.getMe();
+    },
+    onSuccess: (me) => {
+      // Nothing cached from the previous organization may stay on screen.
+      queryClient.clear();
+      setAuth(me.user, me.org, me.role);
+      router.push(ROUTES.dashboard);
+    },
+    onError: (error) => handleApiError(error),
+  });
+}
+
+/** Exchange an OAuth code for a session. */
 export function useExchangeOAuth() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -176,11 +235,10 @@ export function useExchangeOAuth() {
   return useMutation({
     mutationFn: async ({ code, state }: { code: string; state: string }) => {
       const tokens = await authApi.exchangeOAuthCode({ code, state });
-      setTokens(tokens.access_token, tokens.refresh_token);
-      const me = await authApi.getMe();
-      return { tokens, me };
+      startSession(tokens);
+      return authApi.getMe();
     },
-    onSuccess: ({ me }) => {
+    onSuccess: (me) => {
       setAuth(me.user, me.org, me.role);
       router.replace(ROUTES.dashboard);
     },

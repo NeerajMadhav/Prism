@@ -1,40 +1,105 @@
+/** PRISM FinOps — reserved instances and savings plans. */
+
 'use client';
 
+import { PiggyBank } from 'lucide-react';
+
+import { DataCard } from '@/components/common/DataCard';
 import { EmptyState } from '@/components/common/EmptyState';
-import { ErrorState } from '@/components/common/ErrorState';
-import { LoadingSkeleton } from '@/components/common/LoadingSkeleton';
 import { PageHeader } from '@/components/common/PageHeader';
+import { Panel } from '@/components/common/Panel';
 import { ProviderBadge } from '@/components/common/ProviderBadge';
-import { useCommitments } from '@/lib/hooks/useCommitments';
+import { QueryView } from '@/components/common/QueryView';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useCommitments, useCommitmentSummary } from '@/lib/hooks/useCommitments';
 import { useOrg } from '@/lib/hooks/useOrg';
+import { formatUsd } from '@/lib/utils/currency';
+import { formatDay } from '@/lib/utils/dates';
+
+function percent(value: number | null): string {
+  return value === null ? '–' : `${Math.round(value)}%`;
+}
 
 export default function CommitmentsPage() {
-  const org = useOrg();
-  const orgId = org?.id ?? '';
-  const { data, isLoading, isError, error, refetch } = useCommitments(orgId);
+  const orgId = useOrg()?.id ?? '';
+  const commitments = useCommitments(orgId);
+  const summary = useCommitmentSummary(orgId).data;
 
   return (
-    <div className="animate-slide-up space-y-4">
-      <PageHeader title="Commitments" description="Reserved instances, savings plans, and utilization." />
-      {!orgId ? <EmptyState title="No organization" message="Sign in again." /> : null}
-      {orgId && isLoading ? <LoadingSkeleton variant="table" /> : null}
-      {orgId && isError ? <ErrorState error={error} retry={() => refetch()} /> : null}
-      {orgId && data && data.items.length === 0 ? (
-        <EmptyState title="No commitments" message="Nothing matched your filters." />
-      ) : null}
-      {orgId && data && data.items.length > 0 ? (
-        <div className="rounded-lg border divide-y text-sm">
-          {data.items.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-2 px-4 py-3">
-              <div>
-                <p className="font-medium">{item.resource_type}</p>
-                <p className="text-muted-foreground">{item.type.replaceAll('_', ' ')}</p>
-              </div>
-              <ProviderBadge provider={item.provider} />
+    <>
+      <PageHeader
+        title="Commitments"
+        description="Reserved instances and savings plans read from AWS once a day."
+      />
+      <QueryView
+        query={commitments}
+        skeleton="table"
+        isEmpty={(data) => data.items.length === 0}
+        empty={
+          <Panel>
+            <EmptyState
+              icon={PiggyBank}
+              title="No commitments found"
+              message="Active AWS reservations and savings plans appear here. Purchase advice is under Recommendations."
+            />
+          </Panel>
+        }
+      >
+        {(data) => (
+          <div className="space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <DataCard
+                title="Committed per month"
+                value={summary ? formatUsd(summary.total_monthly_cost) : '–'}
+              />
+              <DataCard
+                title="Average use"
+                value={summary ? percent(summary.avg_utilization_pct) : '–'}
+                subtitle="Below 80% means you pay for capacity you do not use"
+              />
             </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
+            <Panel flush>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Commitment</TableHead>
+                    <TableHead className="hidden sm:table-cell">Provider</TableHead>
+                    <TableHead className="text-right">Used</TableHead>
+                    <TableHead className="text-right">Ends</TableHead>
+                    <TableHead className="hidden pr-5 text-right sm:table-cell">Per month</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {data.items.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="pl-5">
+                        <span className="font-medium">
+                          {item.commitment_type.replaceAll('_', ' ')}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">
+                          {item.resource_type}
+                        </span>
+                      </TableCell>
+                      <TableCell className="hidden sm:table-cell">
+                        <ProviderBadge provider={item.provider} />
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {percent(item.utilization_pct)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {item.end_date ? formatDay(item.end_date, 'MMM d, yyyy') : '–'}
+                      </TableCell>
+                      <TableCell className="hidden pr-5 text-right font-medium tabular-nums sm:table-cell">
+                        {item.monthly_cost === null ? '–' : formatUsd(item.monthly_cost)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Panel>
+          </div>
+        )}
+      </QueryView>
+    </>
   );
 }

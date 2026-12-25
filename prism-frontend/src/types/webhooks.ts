@@ -4,11 +4,8 @@ export interface OutboundWebhook {
   id: string;
   url: string;
   events: string[];
-  active: boolean;
-  signing_secret_prefix: string;
+  is_active: boolean;
   created_at: string;
-  last_delivery_at?: string;
-  last_delivery_status?: string;
 }
 
 export interface CreateWebhookRequest {
@@ -16,6 +13,19 @@ export interface CreateWebhookRequest {
   events: string[];
 }
 
-export type UpdateWebhookRequest = Partial<CreateWebhookRequest> & {
-  active?: boolean;
-};
+/** The only response that ever holds the signing secret. */
+export interface CreateWebhookResponse {
+  id: string;
+  signing_secret: string;
+}
+
+export interface UpdateWebhookRequest {
+  url?: string;
+  is_active?: boolean;
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+}

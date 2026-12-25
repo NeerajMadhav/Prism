@@ -16,16 +16,16 @@ export function AppSkeleton({ className }: AppSkeletonProps) {
         className,
       )}
     >
-      <aside className="hidden w-60 shrink-0 bg-gray-900 p-4 lg:block">
-        <Skeleton className="mb-8 h-8 w-24 bg-gray-800" />
+      <aside className="hidden w-60 shrink-0 border-r bg-sidebar p-4 lg:block">
+        <Skeleton className="mb-8 h-8 w-24" />
         <div className="space-y-3">
           {Array.from({ length: 8 }).map((_, i) => (
-            <Skeleton key={i} className="h-9 w-full bg-gray-800" />
+            <Skeleton key={i} className="h-9 w-full" />
           ))}
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[60px] items-center gap-4 border-b px-4">
+        <header className="flex h-14 items-center gap-4 border-b bg-card px-4">
           <Skeleton className="h-6 w-40" />
           <Skeleton className="ml-auto h-8 w-56" />
           <Skeleton className="h-8 w-8 rounded-full" />

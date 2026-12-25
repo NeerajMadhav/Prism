@@ -3,11 +3,12 @@
 import { apiClient } from '@/lib/api/client';
 import { normalizePaginated } from '@/lib/api/normalize';
 import type { Paginated } from '@/types/api';
-import type { MessageResponse } from '@/types/auth';
 import type {
   CreateWebhookRequest,
+  CreateWebhookResponse,
   OutboundWebhook,
   UpdateWebhookRequest,
+  WebhookTestResult,
 } from '@/types/webhooks';
 
 /** Lists outbound webhooks. */
@@ -22,8 +23,8 @@ export async function list(orgId: string): Promise<Paginated<OutboundWebhook>> {
 export async function create(
   orgId: string,
   body: CreateWebhookRequest,
-): Promise<OutboundWebhook> {
-  const { data } = await apiClient.post<OutboundWebhook>(
+): Promise<CreateWebhookResponse> {
+  const { data } = await apiClient.post<CreateWebhookResponse>(
     `/orgs/${orgId}/webhooks`,
     body,
   );
@@ -52,8 +53,8 @@ export async function remove(orgId: string, webhookId: string): Promise<void> {
 export async function test(
   orgId: string,
   webhookId: string,
-): Promise<MessageResponse> {
-  const { data } = await apiClient.post<MessageResponse>(
+): Promise<WebhookTestResult> {
+  const { data } = await apiClient.post<WebhookTestResult>(
     `/orgs/${orgId}/webhooks/${webhookId}/test`,
   );
   return data;

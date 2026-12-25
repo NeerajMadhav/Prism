@@ -1,7 +1,7 @@
 """Commitment tracking routes."""
 
 import asyncpg
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
@@ -89,12 +89,11 @@ async def commitment_summary(
 
 @router.get("/expiring")
 async def expiring_commitments(
-    request: Request,
+    days: int = Query(default=30, ge=1, le=1095),
     org: dict = Depends(get_org_access),
     _: UserContext = Depends(require_role("viewer")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> list[dict]:
-    days = int(request.query_params.get("days", "30"))
     rows = await db.fetch(
         """
         SELECT * FROM commitment_records

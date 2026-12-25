@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -140,19 +140,17 @@ async def test_full_user_journey_e2e(client: AsyncClient) -> None:
     assert costs.status_code == 200, costs.text
 
     # 8. Editor creates cap — mock alerts celery
-    with patch("src.routers.caps.check_org_alerts") as mock_alerts:
-        mock_alerts.delay = MagicMock()
-        cap = await client.post(
-            f"/v1/orgs/{org_id}/caps/",
-            headers=editor_headers,
-            json={
-                "name": "E2E AWS Cap",
-                "scope": "platform",
-                "scope_value": "aws",
-                "cap_amount": 100,
-                "period": "monthly",
-            },
-        )
+    cap = await client.post(
+        f"/v1/orgs/{org_id}/caps/",
+        headers=editor_headers,
+        json={
+            "name": "E2E AWS Cap",
+            "scope": "platform",
+            "scope_value": "aws",
+            "cap_amount": 100,
+            "period": "monthly",
+        },
+    )
     assert cap.status_code == 201, cap.text
 
     # 9. Configure report

@@ -1,0 +1,11 @@
+# Installed and built inside the image. Local env files would override the build arguments.
+node_modules
+.next
+.env*
+*.tsbuildinfo
+next-env.d.ts
+docs
+coverage
+.ruff_cache
+Dockerfile
+.dockerignore

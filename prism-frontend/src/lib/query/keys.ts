@@ -33,6 +33,10 @@ export const queryKeys = {
       [...queryKeys.costs.all(orgId), 'by-service', params ?? {}] as const,
     byTag: (orgId: string, tagKey: string, params?: CostQueryParams) =>
       [...queryKeys.costs.all(orgId), 'by-tag', tagKey, params ?? {}] as const,
+    byAccount: (orgId: string, params?: CostQueryParams) =>
+      [...queryKeys.costs.all(orgId), 'by-account', params ?? {}] as const,
+    tagKeys: (orgId: string, params?: CostQueryParams) =>
+      [...queryKeys.costs.all(orgId), 'tag-keys', params ?? {}] as const,
     topServices: (orgId: string, params?: CostQueryParams) =>
       [...queryKeys.costs.all(orgId), 'top-services', params ?? {}] as const,
   },
@@ -51,6 +55,10 @@ export const queryKeys = {
   },
   notifications: (orgId: string) =>
     [...queryKeys.root, 'notifications', orgId] as const,
+  mail: (orgId: string) => [...queryKeys.root, 'mail', orgId] as const,
+  ssoSetup: () => [...queryKeys.root, 'sso-setup'] as const,
+  activity: (orgId: string, page: number) =>
+    [...queryKeys.root, 'activity', orgId, page] as const,
   reports: (orgId: string) => [...queryKeys.root, 'reports', orgId] as const,
   recommendations: {
     all: (orgId: string) =>
@@ -94,8 +102,6 @@ export const queryKeys = {
     all: (orgId: string) => [...queryKeys.root, 'virtual-tags', orgId] as const,
     rules: (orgId: string) =>
       [...queryKeys.virtualTags.all(orgId), 'rules'] as const,
-    audit: (orgId: string) =>
-      [...queryKeys.virtualTags.all(orgId), 'audit'] as const,
   },
   metrics: {
     all: (orgId: string) => [...queryKeys.root, 'metrics', orgId] as const,

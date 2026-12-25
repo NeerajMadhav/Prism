@@ -13,11 +13,11 @@ import type {
 } from '@/types/alerts';
 
 function deriveStatus(row: BackendAlert): AlertStatus {
-  if (row.snoozed_until && new Date(row.snoozed_until).getTime() > Date.now()) {
-    return 'snoozed';
-  }
   if (row.acknowledged_at) {
     return 'acknowledged';
+  }
+  if (row.snoozed_until && new Date(row.snoozed_until).getTime() > Date.now()) {
+    return 'snoozed';
   }
   return 'active';
 }
@@ -50,26 +50,14 @@ export async function list(
   if (params?.page) query.page = params.page;
   if (params?.size) query.limit = params.size;
   if (params?.type) query.type = params.type;
-  if (params?.acknowledged !== undefined) {
-    query.acknowledged = params.acknowledged ? 'true' : 'false';
-  } else if (params?.status === 'active') {
-    query.acknowledged = 'false';
-  }
+  if (params?.status) query.status = params.status;
 
   const { data } = await apiClient.get<BackendPaginated<BackendAlert>>(
     `/orgs/${orgId}/alerts`,
     { params: query },
   );
   const page = normalizePaginated(data);
-  let items = page.items.map(normalizeAlert);
-  if (params?.status === 'acknowledged') {
-    items = items.filter((a) => a.status === 'acknowledged');
-  } else if (params?.status === 'snoozed') {
-    items = items.filter((a) => a.status === 'snoozed');
-  } else if (params?.status === 'active') {
-    items = items.filter((a) => a.status === 'active');
-  }
-  return { ...page, items, total: params?.status ? items.length : page.total };
+  return { ...page, items: page.items.map(normalizeAlert) };
 }
 
 /** Acknowledges an alert. */
@@ -93,21 +81,8 @@ export async function snooze(
   return normalizeAlert(data);
 }
 
-/**
- * Returns active alert count.
- * Prefer dedicated `/count` when present; otherwise derive from list total.
- */
+/** Returns the number of active alerts. */
 export async function count(orgId: string): Promise<AlertCountResponse> {
-  try {
-    const { data } = await apiClient.get<AlertCountResponse>(
-      `/orgs/${orgId}/alerts/count`,
-    );
-    if (typeof data?.active === 'number') {
-      return data;
-    }
-  } catch {
-    // Endpoint may be missing on current backend — fall through.
-  }
-  const page = await list(orgId, { status: 'active', page: 1, size: 1 });
-  return { active: page.total };
+  const { data } = await apiClient.get<AlertCountResponse>(`/orgs/${orgId}/alerts/count`);
+  return data;
 }

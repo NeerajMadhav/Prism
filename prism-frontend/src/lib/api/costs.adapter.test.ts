@@ -16,11 +16,12 @@ describe('costs adapters (mock backend payloads)', () => {
     vi.clearAllMocks();
   });
 
-  it('normalizes overall costs into UI CostSummary', async () => {
+  it('compares complete days, not everything received so far', async () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce({ data: mockCostSummary });
     const summary = await getSummary(MOCK_ORG_ID);
     expect(summary.total).toBe(12453.2);
-    expect(summary.mom_pct).toBeCloseTo(((12453.2 - 11000) / 11000) * 100);
+    expect(summary.mom_pct).toBe(10);
+    expect(summary.mom_abs).toBe(1100);
     expect(summary.data_as_of).toBe('2026-11-12');
   });
 

@@ -6,8 +6,7 @@ from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
 
-from src.services.connectors import get_connector
-from src.services.fx_service import get_usd_rate
+from src.services.connectors.registry import get_connector
 from src.utils.date_utils import utc_now
 from src.utils.encrypt import aes_decrypt
 from src.utils.logger import get_logger
@@ -22,15 +21,13 @@ class CommitmentService:
     async def sync_for_org(conn: Any, org_id: UUID) -> int:
         accounts = await conn.fetch(
             """
-            SELECT id, provider, credentials_enc, account_id
-            FROM cloud_accounts
-            WHERE org_id = $1 AND is_active = TRUE
+            SELECT ca.id, ca.provider, ca.credentials_enc, ca.account_id, o.currency
+            FROM cloud_accounts ca JOIN organizations o ON o.id = ca.org_id
+            WHERE ca.org_id = $1 AND ca.is_active = TRUE
             """,
             org_id,
         )
         upserted = 0
-        org_row = await conn.fetchrow("SELECT currency FROM organizations WHERE id = $1", org_id)
-        fx_rate = await get_usd_rate(org_row["currency"] if org_row else "USD")
         for account in accounts:
             try:
                 creds_plain = aes_decrypt(account["credentials_enc"])
@@ -38,7 +35,7 @@ class CommitmentService:
                     account["provider"],
                     creds_plain,
                     account["account_id"],
-                    fx_rate=fx_rate,
+                    default_currency=account["currency"],
                 )
                 commitments = await connector.get_commitments()
             except Exception as exc:
@@ -49,6 +46,9 @@ class CommitmentService:
                     error=str(exc),
                 )
                 continue
+            # Replace the account's rows: the provider list is complete, and commitments have
+            # no unique key here, so inserting again would duplicate them every day.
+            await conn.execute("DELETE FROM commitment_records WHERE account_id = $1", account["id"])
             for item in commitments:
                 status = item.get("status", "active")
                 end_date = item.get("end_date")
@@ -66,7 +66,6 @@ class CommitmentService:
                       arn_or_id, start_date, end_date, monthly_cost,
                       utilization_pct, coverage_pct, status, last_synced
                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
-                    ON CONFLICT DO NOTHING
                     """,
                     org_id,
                     account["id"],

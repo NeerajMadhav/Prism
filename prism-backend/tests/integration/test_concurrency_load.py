@@ -41,7 +41,7 @@ async def test_concurrent_mixed_dashboard_reads(
         f"/v1/orgs/{oid}/scorecard/",
         f"/v1/orgs/{oid}/forecasts/",
         f"/v1/orgs/{oid}/team",
-        f"/v1/auth/me",
+        "/v1/auth/me",
     ]
 
     async def one(path: str) -> tuple[str, int]:

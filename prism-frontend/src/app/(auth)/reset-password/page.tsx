@@ -14,10 +14,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ROUTES } from '@/lib/constants/routes';
 import { useResetPassword } from '@/lib/hooks/useAuth';
+import { passwordSchema } from '@/lib/validation/password';
 
 const schema = z
   .object({
-    password: z.string().min(8, 'Password must be at least 8 characters'),
+    password: passwordSchema,
     confirm: z.string(),
   })
   .refine((data) => data.password === data.confirm, {

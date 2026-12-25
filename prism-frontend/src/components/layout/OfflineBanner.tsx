@@ -10,7 +10,6 @@ import { useWsStore } from '@/lib/store/wsStore';
 
 export function OfflineBanner() {
   const wsUnavailable = useWsStore((s) => s.wsUnavailable);
-  const connected = useWsStore((s) => s.connected);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
@@ -24,15 +23,14 @@ export function OfflineBanner() {
     };
   }, []);
 
-  if (!offline && connected && !wsUnavailable) {
+  // The header shows short reconnects; a banner is only for problems that last.
+  if (!offline && !wsUnavailable) {
     return null;
   }
 
   const message = offline
     ? 'You are offline. Cached data is shown until the connection returns.'
-    : wsUnavailable
-      ? 'Live updates are unavailable. Data may refresh more slowly.'
-      : 'Reconnecting to live updates…';
+    : 'Live updates are unavailable. Refresh the page to see the latest data.';
 
   return (
     <Alert className="rounded-none border-x-0 border-t-0 bg-warning/10 text-foreground">

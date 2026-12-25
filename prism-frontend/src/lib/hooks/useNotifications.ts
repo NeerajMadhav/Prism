@@ -7,7 +7,7 @@ import * as notificationsApi from '@/lib/api/notifications';
 import { queryKeys } from '@/lib/query/keys';
 import { STALE_TIMES } from '@/lib/query/queryClient';
 import { handleApiError } from '@/lib/utils/errors';
-import type { UpdateNotificationSettings } from '@/types/notifications';
+import type { NotificationChannel, UpdateNotificationSettings } from '@/types/notifications';
 
 export function useNotifications(orgId: string) {
   return useQuery({
@@ -32,26 +32,14 @@ export function useUpdateNotifications(orgId: string) {
   });
 }
 
-export function useTestNotificationEmail(orgId: string) {
+/** Sends a test message and reports what really happened. */
+export function useTestChannel(orgId: string) {
   return useMutation({
-    mutationFn: () => notificationsApi.testEmail(orgId),
-    onSuccess: (data) => toast.success(data.message || 'Test email sent'),
-    onError: (error) => handleApiError(error),
-  });
-}
-
-export function useTestNotificationTeams(orgId: string) {
-  return useMutation({
-    mutationFn: () => notificationsApi.testTeams(orgId),
-    onSuccess: (data) => toast.success(data.message || 'Teams test sent'),
-    onError: (error) => handleApiError(error),
-  });
-}
-
-export function useTestNotificationSlack(orgId: string) {
-  return useMutation({
-    mutationFn: () => notificationsApi.testSlack(orgId),
-    onSuccess: (data) => toast.success(data.message || 'Slack test sent'),
+    mutationFn: (channel: NotificationChannel) => notificationsApi.testChannel(orgId, channel),
+    onSuccess: (result) => {
+      if (result.ok) toast.success('Test message sent');
+      else toast.error(result.error || 'Test message could not be sent');
+    },
     onError: (error) => handleApiError(error),
   });
 }

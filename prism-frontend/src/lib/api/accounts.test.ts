@@ -1,6 +1,7 @@
+import { AxiosError, type AxiosResponse } from 'axios';
 import { describe, expect, it } from 'vitest';
 
-import { normalizeAccount } from '@/lib/api/accounts';
+import { connectionFailure, normalizeAccount } from '@/lib/api/accounts';
 import { mockBackendAccount } from '@/test/mocks/backend';
 
 describe('normalizeAccount', () => {
@@ -21,5 +22,26 @@ describe('normalizeAccount', () => {
     });
     expect(account.last_sync_status).toBe('failed');
     expect(account.error_message).toBe('IAM denied');
+  });
+});
+
+describe('connectionFailure', () => {
+  it('keeps each missing permission the server reported', () => {
+    const checks = [
+      { name: 'ec2:DescribeVolumes', purpose: 'Find unattached disks', ok: false, error: 'No' },
+    ];
+    const error = new AxiosError('Request failed', undefined, undefined, undefined, {
+      data: { error: 'Missing', code: 'connection_failed', checks },
+      status: 400,
+    } as AxiosResponse);
+    expect(connectionFailure(error)).toEqual({ ok: false, message: 'Missing', checks });
+  });
+
+  it('has no list for other errors', () => {
+    expect(connectionFailure(new Error('Network Error'))).toEqual({
+      ok: false,
+      message: 'Network Error',
+      checks: [],
+    });
   });
 });

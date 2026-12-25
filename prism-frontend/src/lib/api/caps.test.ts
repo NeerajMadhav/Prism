@@ -20,7 +20,7 @@ describe('normalizeCap', () => {
     expect(cap.current_spend).toBe(4500);
     expect(cap.pct_used).toBe(45);
     expect(cap.provider).toBe('aws');
-    expect(cap.next_threshold).toBe(50);
+    expect(cap.next_threshold).toBe(75);
   });
 
   it('maps service and account scopes', () => {

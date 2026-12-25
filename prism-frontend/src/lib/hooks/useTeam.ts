@@ -8,7 +8,7 @@ import { queryKeys } from '@/lib/query/keys';
 import { STALE_TIMES } from '@/lib/query/queryClient';
 import { handleApiError } from '@/lib/utils/errors';
 import type { Role } from '@/types/api';
-import type { AcceptInviteRequest, InviteMemberRequest } from '@/types/team';
+import type { InviteMemberRequest } from '@/types/team';
 
 export function useTeam(orgId: string) {
   return useQuery({
@@ -19,23 +19,39 @@ export function useTeam(orgId: string) {
   });
 }
 
-export function useInviteMember(orgId: string) {
-  const queryClient = useQueryClient();
+export function useInvites(orgId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.team.all(orgId), 'invites'],
+    queryFn: () => teamApi.listInvites(orgId),
+    enabled: Boolean(orgId) && enabled,
+    staleTime: STALE_TIMES.accounts,
+  });
+}
 
+/** Creates an invite, or renews an existing one when given its id. */
+export function useSendInvite(orgId: string) {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: InviteMemberRequest) => teamApi.inviteMember(orgId, body),
-    onSuccess: () => {
+    mutationFn: (input: InviteMemberRequest | { inviteId: string }) =>
+      'inviteId' in input
+        ? teamApi.resendInvite(orgId, input.inviteId)
+        : teamApi.inviteMember(orgId, input),
+    onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.team.all(orgId) });
-      toast.success('Invitation sent');
+      if (result.email_sent) toast.success('Invitation emailed');
     },
     onError: (error) => handleApiError(error),
   });
 }
 
-export function useAcceptInvite(orgId: string) {
+export function useRevokeInvite(orgId: string) {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: AcceptInviteRequest) => teamApi.acceptInvite(orgId, body),
-    onSuccess: () => toast.success('Invitation accepted'),
+    mutationFn: (inviteId: string) => teamApi.revokeInvite(orgId, inviteId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.team.all(orgId) });
+      toast.success('Invitation cancelled');
+    },
     onError: (error) => handleApiError(error),
   });
 }

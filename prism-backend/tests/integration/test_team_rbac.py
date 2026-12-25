@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
 
 from src.config.database import get_pool
 from src.utils.security import hash_password
-from tests.conftest import STRONG_PASSWORD, _create_verified_user
+from tests.conftest import STRONG_PASSWORD
 
 
 @pytest.mark.asyncio

@@ -19,7 +19,6 @@ os.environ.setdefault(
 )
 os.environ.setdefault("FRONTEND_URL", "http://localhost:3000")
 
-from cryptography.exceptions import InvalidTag
 
 from src.config.settings import get_settings
 from src.utils.encrypt import aes_decrypt, aes_encrypt
@@ -38,7 +37,7 @@ def test_wrong_key_raises() -> None:
     get_settings.cache_clear()
     os.environ["ENCRYPTION_KEY"] = "ff" * 32
     get_settings.cache_clear()
-    with pytest.raises(InvalidTag):
+    with pytest.raises(ValueError, match="ENCRYPTION_KEY changed"):
         aes_decrypt(token)
     # restore
     os.environ["ENCRYPTION_KEY"] = (

@@ -1,29 +1,17 @@
-/** PRISM FinOps — FinOps health scorecard types. */
-
-export type ScoreGrade = 'A' | 'B' | 'C' | 'D' | 'F';
-
-export type ScoreMetricStatus = 'good' | 'warning' | 'critical';
+/** PRISM FinOps — FinOps health scorecard types (as the backend sends them). */
 
 export interface ScorecardMetric {
-  key: string;
-  label: string;
-  weight_pct: number;
+  name: string;
   score: number;
-  status: ScoreMetricStatus;
+  weight: number;
+  current_value: number;
+  target_value: number;
+  status: 'green' | 'yellow' | 'red';
 }
 
 export interface Scorecard {
-  total_score: number;
-  grade: ScoreGrade;
+  overall_score: number;
+  grade: string;
   metrics: ScorecardMetric[];
   computed_at: string;
-  prev_score?: number;
-}
-
-export interface ScorecardExecutive {
-  mtd_spend: number;
-  forecast: number;
-  scorecard_grade: ScoreGrade;
-  savings_realized: number;
-  currency: string;
 }

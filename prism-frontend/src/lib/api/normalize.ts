@@ -29,11 +29,3 @@ export function normalizePaginated<T>(payload: BackendPaginated<T> | Paginated<T
     size: backend.pagination?.limit ?? 20,
   };
 }
-
-/** Computes MoM percent from current vs previous totals. */
-export function computeMomPct(current: number, previous: number): number | null {
-  if (!previous) {
-    return current === 0 ? 0 : null;
-  }
-  return ((current - previous) / previous) * 100;
-}

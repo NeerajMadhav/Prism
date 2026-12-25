@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from src.config.database import get_db
 from src.middleware.org_scope import get_org_access
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
 from src.types.models import UserContext
 from src.utils.errors import AppError
 from src.utils.security import generate_token, hash_password, verify_password
@@ -20,8 +21,8 @@ VALID_SCOPES = {"cost.read", "alerts.read", "reports.read", "webhooks.write"}
 
 
 class ApiKeyCreate(BaseModel):
-    name: str
-    scopes: list[str] = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[str] = Field(min_length=1, max_length=50)
     expires_at: datetime | None = None
 
 
@@ -114,6 +115,7 @@ async def create_api_key(
         body.scopes,
         body.expires_at,
     )
+    await audit.record(db, org["id"], "api_key.created", target=row["name"], user=current_user)
     return {
         "id": str(row["id"]),
         "name": row["name"],
@@ -127,12 +129,19 @@ async def create_api_key(
 async def revoke_api_key(
     key_id: UUID,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("admin")),
+    user: UserContext = Depends(require_role("admin")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
-    await db.execute(
-        "UPDATE api_keys SET revoked_at = NOW() WHERE id = $1 AND org_id = $2",
+    name = await db.fetchval(
+        """
+        UPDATE api_keys SET revoked_at = NOW()
+        WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL
+        RETURNING name
+        """,
         key_id,
         org["id"],
     )
+    if name is None:
+        raise AppError("API key not found", status_code=404)
+    await audit.record(db, org["id"], "api_key.revoked", target=name, user=user)
     return {"message": "API key revoked"}

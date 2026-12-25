@@ -36,3 +36,15 @@ export function useUpdateRecommendationStatus(orgId: string) {
     onError: (error) => handleApiError(error),
   });
 }
+
+export function useRefreshRecommendations(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => recommendationsApi.refresh(orgId),
+    onSuccess: ({ created }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recommendations.all(orgId) });
+      toast.success(created ? `${created} new recommendations` : 'Already up to date');
+    },
+    onError: (error) => handleApiError(error),
+  });
+}

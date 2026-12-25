@@ -1,18 +1,25 @@
-/** PRISM FinOps — notification channel settings. */
+/** PRISM FinOps — notification channel settings (as the backend sends them). */
 
-export interface NotificationThresholds {
-  t75: boolean;
-  t90: boolean;
-  t100: boolean;
-  t125: boolean;
-  t150: boolean;
-}
+export type ThresholdKey =
+  | 'alert_threshold_75'
+  | 'alert_threshold_90'
+  | 'alert_threshold_100'
+  | 'alert_threshold_125'
+  | 'alert_threshold_150';
 
-export interface NotificationSettings {
+export type NotificationChannel = 'email' | 'teams' | 'slack';
+
+export interface NotificationSettings extends Record<ThresholdKey, boolean> {
   alert_emails: string[];
-  teams_webhook_url?: string;
-  slack_webhook_url?: string;
-  thresholds: NotificationThresholds;
+  /** Masked by the server; only tells whether a webhook is set. */
+  teams_webhook_url: string | null;
+  slack_webhook_url: string | null;
+  email_configured: boolean;
 }
 
-export type UpdateNotificationSettings = Partial<NotificationSettings>;
+export type UpdateNotificationSettings = Partial<Omit<NotificationSettings, 'email_configured'>>;
+
+export interface ChannelTestResult {
+  ok: boolean;
+  error?: string | null;
+}

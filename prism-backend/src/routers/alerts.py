@@ -17,6 +17,14 @@ from src.utils.pagination import get_pagination, paginated_response
 router = APIRouter(prefix="/v1/orgs/{org_id}/alerts", tags=["alerts"])
 
 
+# Filtering here (not in the browser) keeps the totals and page counts right.
+_STATUS_SQL = {
+    "active": "acknowledged_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= NOW())",
+    "snoozed": "acknowledged_at IS NULL AND snoozed_until > NOW()",
+    "acknowledged": "acknowledged_at IS NOT NULL",
+}
+
+
 @router.get("/")
 async def list_alerts(
     request: Request,
@@ -33,6 +41,9 @@ async def list_alerts(
             filters.append(f"{key} = ${len(args)}")
     if request.query_params.get("acknowledged") == "false":
         filters.append("acknowledged_at IS NULL")
+    status_filter = _STATUS_SQL.get(request.query_params.get("status", ""))
+    if status_filter:
+        filters.append(status_filter)
     where = " AND ".join(filters)
     total = await db.fetchval(f"SELECT COUNT(*) FROM alerts WHERE {where}", *args)
     rows = await db.fetch(
@@ -73,7 +84,7 @@ async def alert_count(
 async def acknowledge_alert(
     alert_id: UUID,
     org: dict = Depends(get_org_access),
-    current_user: UserContext = Depends(require_role("viewer")),
+    current_user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     row = await db.fetchrow(
@@ -98,7 +109,7 @@ async def snooze_alert(
     alert_id: UUID,
     body: SnoozeRequest,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("viewer")),
+    _: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     row = await db.fetchrow(

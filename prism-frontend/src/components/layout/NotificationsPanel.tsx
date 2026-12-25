@@ -5,9 +5,12 @@
 import Link from 'next/link';
 import { Bell } from 'lucide-react';
 
+import { RoleGate } from '@/components/common/RoleGate';
+import { SeverityBadge } from '@/components/common/SeverityBadge';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -32,10 +35,10 @@ export function NotificationsPanel() {
     <Sheet>
       <SheetTrigger
         render={
-          <Button variant="outline" size="sm" className="relative gap-2" aria-label="Notifications">
+          <Button variant="ghost" size="icon-lg" className="relative" aria-label={`Alerts, ${activeCount} active`}>
             <Bell className="size-4" />
             {activeCount > 0 ? (
-              <span className="rounded-full bg-destructive px-1.5 text-xs text-white">
+              <span className="absolute top-0.5 right-0.5 rounded-full bg-destructive px-1 text-[10px] leading-4 font-semibold text-white dark:text-black">
                 {activeCount > 99 ? '99+' : activeCount}
               </span>
             ) : null}
@@ -44,38 +47,43 @@ export function NotificationsPanel() {
       />
       <SheetContent side="right" className="w-full sm:max-w-md">
         <SheetHeader>
-          <SheetTitle>Notifications</SheetTitle>
-          <SheetDescription>Recent active alerts</SheetDescription>
+          <SheetTitle>Active alerts</SheetTitle>
+          <SheetDescription>The newest alerts that nobody has acknowledged.</SheetDescription>
         </SheetHeader>
-        <div className="mt-4 space-y-3">
+        <div className="flex-1 space-y-3 overflow-y-auto px-4">
           {isLoading ? (
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : !data?.items.length ? (
             <p className="text-sm text-muted-foreground">No active alerts</p>
           ) : (
             data.items.map((alert) => (
-              <div key={alert.id} className="rounded-lg border p-3 text-sm">
-                <p className="font-medium capitalize">{alert.type.replaceAll('_', ' ')}</p>
-                <p className="text-xs text-muted-foreground">
-                  {formatRelative(alert.triggered_at)}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="mt-2"
-                  disabled={acknowledge.isPending}
-                  onClick={() => acknowledge.mutate(alert.id)}
-                >
-                  Acknowledge
-                </Button>
+              <div key={alert.id} className="space-y-2 rounded-lg border p-3 text-sm">
+                <SeverityBadge severity={alert.severity} />
+                <p>{alert.message}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    {formatRelative(alert.triggered_at)}
+                  </p>
+                  <RoleGate minRole="editor">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={acknowledge.isPending}
+                      onClick={() => acknowledge.mutate(alert.id)}
+                    >
+                      Acknowledge
+                    </Button>
+                  </RoleGate>
+                </div>
               </div>
             ))
           )}
         </div>
-        <Button variant="secondary" className="mt-6 w-full" render={<Link href={ROUTES.alerts} />}>
-          View all alerts
-        </Button>
+        <div className="border-t p-4">
+          <SheetClose nativeButton={false} render={<Button variant="outline" className="w-full" render={<Link href={ROUTES.alerts} />} />}>
+            View all alerts
+          </SheetClose>
+        </div>
       </SheetContent>
     </Sheet>
   );

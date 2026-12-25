@@ -1,52 +1,87 @@
-"""Virtual tag rule routes."""
+"""Allocation rules (stored as virtual tags). Every change re-tags all history in the background."""
 
 import json
+from typing import Annotated, Any
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from pydantic import BaseModel, Field, StringConstraints
 
-from src.config.database import get_db
+from src.config.database import get_db, get_pool
 from src.middleware.org_scope import get_org_access
 from src.middleware.rbac import require_role
+from src.services import audit_service as audit
+from src.services.virtual_tag_service import VirtualTagService
 from src.types.models import UserContext
+from src.utils.cache import invalidate_dashboard_cache
+from src.ws.ws_manager import emit_event
 from src.utils.errors import AppError
 from src.utils.regex_utils import validate_regex_pattern
-from src.workers.virtual_tags_worker import apply_virtual_tags
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/virtual-tags", tags=["virtual-tags"])
 
 
+TagText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+TagKey = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[A-Za-z0-9][\w .:/-]{0,63}$")]
+Conditions = Annotated[list[dict], Field(max_length=20)]
+
+
 class VirtualTagRuleCreate(BaseModel):
-    name: str
-    tag_key: str
-    tag_value: str
-    conditions: list[dict]
+    name: TagText
+    tag_key: TagKey
+    tag_value: TagText
+    conditions: Conditions
     split_config: dict | None = None
-    priority: int | None = None
+    priority: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class VirtualTagRuleUpdate(BaseModel):
-    name: str | None = None
-    tag_key: str | None = None
-    tag_value: str | None = None
-    conditions: list[dict] | None = None
+    name: TagText | None = None
+    tag_key: TagKey | None = None
+    tag_value: TagText | None = None
+    conditions: Conditions | None = None
     split_config: dict | None = None
     is_active: bool | None = None
 
 
+class RulePriority(BaseModel):
+    rule_id: UUID
+    priority: int = Field(ge=0, le=100_000)
+
+
 class ReorderRequest(BaseModel):
-    order: list[dict] = Field(min_length=1)
+    order: list[RulePriority] = Field(min_length=1, max_length=500)
+
+
+_OPERATORS = {
+    "equals", "contains", "starts_with", "regex",
+    "greater_than", "less_than", "tag_exists", "tag_equals",
+}
+_FIELDS = {"service", "provider", "account_id", "region", "cost_usd"}
 
 
 def _validate_conditions(conditions: list[dict]) -> None:
     if not conditions:
-        raise AppError("conditions must be non-empty", status_code=400)
+        raise AppError("Add at least one condition", status_code=400)
     for cond in conditions:
         op = cond.get("op") or cond.get("operator")
+        field = str(cond.get("field", "service"))
+        value = str(cond.get("value", ""))
+        if op not in _OPERATORS:
+            raise AppError("Unknown condition operator", status_code=400)
+        if field not in _FIELDS and not field.startswith("tag:"):
+            raise AppError("Unknown condition field", status_code=400)
+        # An empty "contains" would match everything.
+        if op != "tag_equals" and not value.strip() or len(value) > 256:
+            raise AppError("Each condition needs a value of up to 256 characters", status_code=400)
         if op == "regex":
-            validate_regex_pattern(str(cond.get("value", "")))
+            validate_regex_pattern(value)
+        if op in ("greater_than", "less_than"):
+            try:
+                float(value)
+            except ValueError as exc:
+                raise AppError("Enter a number to compare with", status_code=400) from exc
 
 
 def _validate_split(split_config: dict | None) -> None:
@@ -67,7 +102,7 @@ async def list_rules(
     rows = await db.fetch(
         """
         SELECT * FROM virtual_tag_rules
-        WHERE org_id = $1
+        WHERE org_id = $1 AND is_active = TRUE
         ORDER BY priority ASC
         """,
         org["id"],
@@ -78,8 +113,9 @@ async def list_rules(
 @router.post("/", status_code=201)
 async def create_rule(
     body: VirtualTagRuleCreate,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
+    user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     _validate_conditions(body.conditions)
@@ -105,15 +141,44 @@ async def create_rule(
         json.dumps(body.split_config) if body.split_config else None,
         priority,
     )
+    background.add_task(_apply_in_background, org["id"], row["id"])
+    await audit.record(
+        db, org["id"], "allocation.created", user=user, target=row["name"],
+        detail=f"{row['tag_key']} = {row['tag_value']}",
+    )
     return _serialize(row)  # type: ignore[arg-type]
+
+
+@router.put("/reorder")
+async def reorder_rules(
+    body: ReorderRequest,
+    background: BackgroundTasks,
+    org: dict = Depends(get_org_access),
+    _: UserContext = Depends(require_role("editor")),
+    db: asyncpg.Connection = Depends(get_db),
+) -> dict:
+    async with db.transaction():
+        for item in body.order:
+            await db.execute(
+                """
+                UPDATE virtual_tag_rules SET priority = $3
+                WHERE id = $1 AND org_id = $2
+                """,
+                item.rule_id,
+                org["id"],
+                item.priority,
+            )
+    background.add_task(_apply_in_background, org["id"])
+    return {"message": "Priorities updated"}
 
 
 @router.put("/{rule_id}")
 async def update_rule(
     rule_id: UUID,
     body: VirtualTagRuleUpdate,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
+    user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
     if body.conditions is not None:
@@ -144,55 +209,54 @@ async def update_rule(
     )
     if row is None:
         raise AppError("Rule not found", status_code=404)
+    background.add_task(_apply_in_background, org["id"], row["id"])
+    await audit.record(
+        db, org["id"], "allocation.updated", user=user, target=row["name"],
+        detail=f"{row['tag_key']} = {row['tag_value']}",
+    )
     return _serialize(row)
 
 
 @router.delete("/{rule_id}")
 async def delete_rule(
     rule_id: UUID,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
+    user: UserContext = Depends(require_role("editor")),
     db: asyncpg.Connection = Depends(get_db),
 ) -> dict:
-    await db.execute(
-        "UPDATE virtual_tag_rules SET is_active = FALSE WHERE id = $1 AND org_id = $2",
+    name = await db.fetchval(
+        """
+        UPDATE virtual_tag_rules SET is_active = FALSE
+        WHERE id = $1 AND org_id = $2 AND is_active = TRUE RETURNING name
+        """,
         rule_id,
         org["id"],
     )
-    return {"message": "Rule deactivated"}
-
-
-@router.put("/reorder")
-async def reorder_rules(
-    body: ReorderRequest,
-    org: dict = Depends(get_org_access),
-    _: UserContext = Depends(require_role("editor")),
-    db: asyncpg.Connection = Depends(get_db),
-) -> dict:
-    async with db.transaction():
-        for item in body.order:
-            await db.execute(
-                """
-                UPDATE virtual_tag_rules SET priority = $3
-                WHERE id = $1::uuid AND org_id = $2
-                """,
-                item["rule_id"],
-                org["id"],
-                int(item["priority"]),
-            )
-    return {"message": "Priorities updated"}
+    if name is None:
+        raise AppError("Rule not found", status_code=404)
+    background.add_task(_apply_in_background, org["id"])
+    await audit.record(db, org["id"], "allocation.deleted", user=user, target=name)
+    return {"message": "Rule deleted"}
 
 
 @router.post("/{rule_id}/apply")
 async def apply_rule(
     rule_id: UUID,
+    background: BackgroundTasks,
     org: dict = Depends(get_org_access),
     _: UserContext = Depends(require_role("editor")),
 ) -> dict:
-    task = apply_virtual_tags.apply_async(
-        kwargs={"org_id": str(org["id"]), "rule_id": str(rule_id)},
-    )
-    return {"message": "Retroactive apply started", "task_id": task.id}
+    background.add_task(_apply_in_background, org["id"], rule_id)
+    return {"message": "Retroactive apply started"}
+
+
+async def _apply_in_background(org_id: UUID, rule_id: UUID | None = None) -> None:
+    async with get_pool().acquire() as db:
+        result = await VirtualTagService.apply_rules(db, org_id, rule_id)
+    # Browsers refetch on this event, so the stale cache has to be gone first.
+    await invalidate_dashboard_cache(str(org_id))
+    await emit_event(str(org_id), "virtual_tags.progress", result)
 
 
 @router.get("/audit-log")
@@ -230,14 +294,19 @@ async def audit_log(
     ]
 
 
+def _decoded(value: Any) -> Any:
+    """The driver returns JSONB as text."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
 def _serialize(row: asyncpg.Record) -> dict:
     return {
         "id": str(row["id"]),
         "name": row["name"],
         "tag_key": row["tag_key"],
         "tag_value": row["tag_value"],
-        "conditions": row["conditions"],
-        "split_config": row["split_config"],
+        "conditions": _decoded(row["conditions"]) or [],
+        "split_config": _decoded(row["split_config"]),
         "priority": row["priority"],
         "is_active": row["is_active"],
     }

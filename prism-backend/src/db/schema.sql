@@ -1,5 +1,5 @@
--- PRISM schema — PostgreSQL 16 + TimescaleDB
--- Run after: CREATE EXTENSION IF NOT EXISTS timescaledb;
+-- PRISM schema — PostgreSQL 16+ (TimescaleDB optional, used automatically when installed)
+-- Idempotent: apply with `python -m src.db.migrate` on new and existing databases alike.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
@@ -86,7 +86,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS invites_active_unique
 CREATE TABLE IF NOT EXISTS account_groups (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  provider TEXT NOT NULL CHECK (provider IN ('aws', 'azure', 'gcp')),
+  provider TEXT NOT NULL,
   name TEXT NOT NULL,
   scope TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS cloud_accounts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   group_id UUID REFERENCES account_groups(id),
-  provider TEXT NOT NULL CHECK (provider IN ('aws', 'azure', 'gcp')),
+  provider TEXT NOT NULL,
   account_id TEXT NOT NULL,
   display_name TEXT NOT NULL,
   scope TEXT NOT NULL,
@@ -143,7 +143,13 @@ CREATE TABLE IF NOT EXISTS cost_records (
   is_estimate BOOLEAN NOT NULL DEFAULT FALSE
 );
 
-SELECT create_hypertable('cost_records', 'time', if_not_exists => TRUE, migrate_data => TRUE);
+-- Hypertable only when the extension is enabled; plain PostgreSQL works the same, just unpartitioned.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+    PERFORM create_hypertable('cost_records', 'time', if_not_exists => TRUE, migrate_data => TRUE);
+  END IF;
+END $$;
 
 -- TimescaleDB requires the partition column `time` in unique indexes (not an expression)
 CREATE UNIQUE INDEX IF NOT EXISTS cost_records_upsert_idx
@@ -418,3 +424,91 @@ BEGIN
     ALTER TABLE users ADD CONSTRAINT users_microsoft_id_key UNIQUE (microsoft_id);
   END IF;
 END $$;
+
+-- Which organization a user lands in at login (set when they accept an invite or switch).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS default_org_id UUID
+  REFERENCES organizations(id) ON DELETE SET NULL;
+
+-- Stamped by every sync so rows the provider no longer reports can be removed.
+ALTER TABLE cost_records ADD COLUMN IF NOT EXISTS synced_at TIMESTAMPTZ;
+
+-- Providers are validated by the API (src/services/connectors/registry.py), so adding one needs
+-- no schema change. Older databases still have the fixed list.
+ALTER TABLE account_groups DROP CONSTRAINT IF EXISTS account_groups_provider_check;
+ALTER TABLE cloud_accounts DROP CONSTRAINT IF EXISTS cloud_accounts_provider_check;
+
+-- report_archive: one stored report per organization per completed month
+CREATE TABLE IF NOT EXISTS report_archive (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  month DATE NOT NULL,
+  html TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  total_usd NUMERIC NOT NULL DEFAULT 0,
+  generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  emailed_at TIMESTAMPTZ,
+  emailed_to TEXT[] NOT NULL DEFAULT '{}',
+  UNIQUE (org_id, month)
+);
+
+-- Why the last scheduled report email failed, shown to admins.
+ALTER TABLE monthly_reports ADD COLUMN IF NOT EXISTS last_error TEXT;
+
+-- job_runs: claim table so each scheduled job runs once per period across processes
+CREATE TABLE IF NOT EXISTS job_runs (
+  name TEXT NOT NULL,
+  period TEXT NOT NULL,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 1,
+  error TEXT,
+  PRIMARY KEY (name, period)
+);
+
+CREATE INDEX IF NOT EXISTS recommendations_org_status_idx
+  ON recommendations (org_id, status);
+CREATE INDEX IF NOT EXISTS alerts_org_triggered_idx
+  ON alerts (org_id, triggered_at DESC);
+CREATE INDEX IF NOT EXISTS sync_logs_account_started_idx
+  ON sync_logs (account_id, started_at DESC);
+
+-- Identity from a generic OpenID Connect provider, stored as "issuer|subject".
+ALTER TABLE users ADD COLUMN IF NOT EXISTS oidc_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS users_oidc_id_key ON users (oidc_id);
+
+-- audit_log: who changed what. No foreign key on the user, so entries outlive the person.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id UUID,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT,
+  ip TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS audit_log_org_created_idx ON audit_log (org_id, id DESC);
+
+-- org_mail_settings: a workspace's own Microsoft 365 mailbox; the server's mail is the fallback.
+CREATE TABLE IF NOT EXISTS org_mail_settings (
+  org_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+  tenant_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  client_secret_enc TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Tags set by allocation rules. Kept apart from the provider's own tags so changing or
+-- deleting a rule can be undone by recomputing.
+ALTER TABLE cost_records ADD COLUMN IF NOT EXISTS rule_tags JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- report_branding: company name and logo on reports. Apart from organizations, because that row
+-- is read on every request. The logo is a small PNG written by src/services/branding_service.py.
+CREATE TABLE IF NOT EXISTS report_branding (
+  org_id UUID PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+  company_name TEXT,
+  logo BYTEA,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

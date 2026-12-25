@@ -1,11 +1,15 @@
 """Auth request/response schemas."""
 
 import re
+from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 def _validate_password(v: str) -> str:
+    # bcrypt ignores everything after 72 bytes, so a longer password would be weaker than it looks.
+    if len(v.encode()) > 72:
+        raise ValueError("Password must be at most 72 bytes long")
     if len(v) < 8:
         raise ValueError("Password must be at least 8 characters")
     if not re.search(r"[A-Z]", v):
@@ -35,13 +39,13 @@ class SignupRequest(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
-    user_id: str
-    token: str
+    user_id: UUID
+    token: str = Field(min_length=1, max_length=256)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=1024)
 
     @field_validator("email")
     @classmethod
@@ -50,11 +54,11 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(min_length=1, max_length=512)
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(min_length=1, max_length=512)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -67,8 +71,8 @@ class ForgotPasswordRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    user_id: str
-    token: str
+    user_id: UUID
+    token: str = Field(min_length=1, max_length=256)
     new_password: str
 
     @field_validator("new_password")
@@ -78,7 +82,7 @@ class ResetPasswordRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
+    current_password: str = Field(max_length=1024)
     new_password: str
 
     @field_validator("new_password")
@@ -89,7 +93,7 @@ class ChangePasswordRequest(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    avatar_url: str | None = None
+    avatar_url: str | None = Field(default=None, max_length=2048, pattern=r"^https://")
 
 
 class ResendVerificationRequest(BaseModel):

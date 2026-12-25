@@ -70,11 +70,7 @@ class ScorecardService:
             """
             SELECT COUNT(*) FROM cost_records
             WHERE org_id = $1 AND time::date >= $2
-              AND tags <> '{}'::jsonb
-              AND EXISTS (
-                SELECT 1 FROM jsonb_each_text(tags) AS t(k, v)
-                WHERE k NOT LIKE 'virtual\\_%'
-              )
+              AND (tags || rule_tags) <> '{}'::jsonb
             """,
             org_id,
             month_start,

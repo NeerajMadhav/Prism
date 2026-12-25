@@ -1,18 +1,15 @@
 /** PRISM FinOps — API key types. */
 
-export type ApiKeyScope =
-  | 'cost.read'
-  | 'alerts.read'
-  | 'reports.read'
-  | 'webhooks.write';
+export type ApiKeyScope = 'cost.read' | 'alerts.read' | 'reports.read';
 
 export interface ApiKey {
   id: string;
   name: string;
-  prefix: string;
-  scopes: ApiKeyScope[];
+  key_prefix: string;
+  scopes: string[];
   created_at: string;
-  last_used_at?: string;
+  last_used: string | null;
+  revoked_at: string | null;
 }
 
 export interface CreateApiKeyRequest {
@@ -20,7 +17,9 @@ export interface CreateApiKeyRequest {
   scopes: ApiKeyScope[];
 }
 
+/** The only response that ever holds the key itself. */
 export interface CreateApiKeyResponse {
-  key: ApiKey;
+  id: string;
+  name: string;
   raw_key: string;
 }

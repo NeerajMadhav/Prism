@@ -40,7 +40,7 @@ function OAuthCallbackContent() {
 
 export default function OAuthCallbackPage() {
   return (
-    <AuthSplitLayout title="Completing sign in" subtitle="Finishing Google authentication">
+    <AuthSplitLayout title="Completing sign in" subtitle="One moment">
       <Suspense fallback={<LoadingSkeleton />}>
         <OAuthCallbackContent />
       </Suspense>

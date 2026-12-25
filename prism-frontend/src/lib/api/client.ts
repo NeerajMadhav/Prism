@@ -29,6 +29,8 @@ interface RetryableRequest extends InternalAxiosRequestConfig {
   _rateLimitRetry?: boolean;
 }
 
+const MAX_AUTO_RETRY_SECONDS = 5;
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
 /** Single-flight refresh — backend rotates refresh tokens atomically; parallel refresh = logout. */
@@ -101,7 +103,9 @@ function isAuthCredentialRequest(url: string | undefined): boolean {
     url.includes('/auth/login') ||
     url.includes('/auth/refresh') ||
     url.includes('/auth/signup') ||
-    url.includes('/auth/oauth')
+    url.includes('/auth/oauth') ||
+    url.includes('/team/accept-invite') ||
+    url.includes('/team/invite-details')
   );
 }
 
@@ -187,9 +191,15 @@ apiClient.interceptors.response.use(
       }
     }
 
-    if (isRateLimitError(error) && !original._rateLimitRetry) {
+    const waitSeconds = getRetryAfterSeconds(error);
+    // Longer waits (login allows a few tries per 15 minutes) must show the error instead of
+    // leaving the button spinning.
+    if (
+      isRateLimitError(error) &&
+      !original._rateLimitRetry &&
+      waitSeconds <= MAX_AUTO_RETRY_SECONDS
+    ) {
       original._rateLimitRetry = true;
-      const waitSeconds = getRetryAfterSeconds(error);
       await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
       try {
         return await apiClient(original);

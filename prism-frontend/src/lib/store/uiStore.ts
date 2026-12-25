@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+import { currentMonth } from '@/lib/utils/dates';
 import type { CostView } from '@/types/costs';
 
 export type DateRangePreset = '7d' | '30d' | 'month';
@@ -13,15 +14,16 @@ interface UiState {
   commandPaletteOpen: boolean;
   costView: CostView;
   defaultDateRangePreset: DateRangePreset;
-  recentPages: string[];
   pageSize: PageSize;
+  /** Month chosen in Costs, shared by its tabs. Null means the current one, so it rolls over. */
+  month: string | null;
   toggleSidebar: () => void;
   openCommandPalette: () => void;
   closeCommandPalette: () => void;
   setCostView: (view: CostView) => void;
   setDatePreset: (preset: DateRangePreset) => void;
-  addRecentPage: (path: string) => void;
   setPageSize: (size: PageSize) => void;
+  setMonth: (month: string) => void;
 }
 
 /** Persisted UI preferences (sidebar, filters, table page size). */
@@ -32,19 +34,16 @@ export const useUiStore = create<UiState>()(
       commandPaletteOpen: false,
       costView: 'unblended',
       defaultDateRangePreset: 'month',
-      recentPages: [],
       pageSize: 20,
+      month: null,
       toggleSidebar: () =>
         set({ sidebarCollapsed: !get().sidebarCollapsed }),
       openCommandPalette: () => set({ commandPaletteOpen: true }),
       closeCommandPalette: () => set({ commandPaletteOpen: false }),
       setCostView: (view) => set({ costView: view }),
       setDatePreset: (preset) => set({ defaultDateRangePreset: preset }),
-      addRecentPage: (path) => {
-        const recent = get().recentPages.filter((p) => p !== path);
-        set({ recentPages: [path, ...recent].slice(0, 5) });
-      },
       setPageSize: (size) => set({ pageSize: size }),
+      setMonth: (month) => set({ month: month === currentMonth() ? null : month }),
     }),
     {
       name: 'prism-ui',
@@ -52,9 +51,14 @@ export const useUiStore = create<UiState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         costView: state.costView,
         defaultDateRangePreset: state.defaultDateRangePreset,
-        recentPages: state.recentPages,
         pageSize: state.pageSize,
       }),
     },
   ),
 );
+
+/** The month every Costs tab shows, so switching tabs does not reset it. */
+export function useMonth(): [string, (month: string) => void] {
+  const month = useUiStore((state) => state.month) ?? currentMonth();
+  return [month, useUiStore((state) => state.setMonth)];
+}

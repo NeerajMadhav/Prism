@@ -1,7 +1,6 @@
 """Celery application, queues, and Beat schedule."""
 
 from celery import Celery
-from celery.schedules import crontab
 
 from src.config.settings import get_settings
 
@@ -24,57 +23,20 @@ celery_app.conf.update(
     task_default_retry_delay=60,
     task_routes={
         "prism-sync.*": {"queue": "prism-sync"},
-        "prism-alerts.*": {"queue": "prism-alerts"},
-        "prism-forecast.*": {"queue": "prism-forecast"},
-        "prism-commitments.*": {"queue": "prism-commitments"},
-        "prism-recommendations.*": {"queue": "prism-recommendations"},
-        "prism-reports.*": {"queue": "prism-reports"},
-        "prism-virtual-tags.*": {"queue": "prism-virtual-tags"},
-        "prism-dlq.*": {"queue": "prism-dlq"},
+        "prism-jobs.*": {"queue": "prism-jobs"},
     },
 )
 
+# One beat entry: src/services/scheduler.py decides what is due, and its claim table keeps
+# this from repeating work the API's own scheduler already did.
 celery_app.conf.beat_schedule = {
-    "schedule-daily-sync": {
-        "task": "prism-sync.schedule_daily",
-        "schedule": crontab(hour=6, minute=0),
-    },
-    "schedule-daily-commitments": {
-        "task": "prism-commitments.schedule_daily",
-        "schedule": crontab(hour=7, minute=0),
-    },
-    "schedule-daily-forecast": {
-        "task": "prism-forecast.schedule_daily",
-        "schedule": crontab(hour=7, minute=30),
-    },
-    "schedule-daily-recommendations": {
-        "task": "prism-recommendations.schedule_daily",
-        "schedule": crontab(hour=8, minute=0),
-    },
-    "schedule-daily-reports": {
-        "task": "prism-reports.schedule_daily",
-        "schedule": crontab(hour=9, minute=0),
-    },
-    "forecast-accuracy-monthly": {
-        "task": "prism-forecast.compute_accuracy",
-        "schedule": crontab(hour=10, minute=0, day_of_month=1),
-    },
-    "purge-old-data": {
-        "task": "prism-sync.purge_old_data",
-        "schedule": crontab(hour=2, minute=0),
-    },
+    "run-due-jobs": {"task": "prism-jobs.run_due", "schedule": 60.0},
 }
 
 celery_app.autodiscover_tasks(["src.workers"], force=True)
 
 # Register tasks defined with shared_task / explicit modules
-from src.workers import (  # noqa: F401
-    alerts_worker,
-    commitments_worker,
-    dlq_worker,
-    forecast_worker,
-    recommendations_worker,
-    reports_worker,
+from src.workers import (  # noqa: E402, F401
+    jobs_worker,
     sync_worker,
-    virtual_tags_worker,
 )

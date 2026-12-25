@@ -1,8 +1,7 @@
-/** PRISM FinOps — cloud provider pill. */
+/** PRISM FinOps — cloud provider name with its chart color. */
 
-import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { getProviderColor, getProviderLabel, isValidProvider } from '@/lib/utils/providers';
+import { getProviderColor, getProviderLabel } from '@/lib/utils/providers';
 
 interface ProviderBadgeProps {
   provider: string;
@@ -10,19 +9,14 @@ interface ProviderBadgeProps {
 }
 
 export function ProviderBadge({ provider, className }: ProviderBadgeProps) {
-  const color = getProviderColor(provider);
-  const label = getProviderLabel(provider);
-
   return (
-    <Badge
-      variant="outline"
-      className={cn('border-transparent font-medium', className)}
-      style={{
-        backgroundColor: isValidProvider(provider) ? `${color}20` : undefined,
-        color,
-      }}
-    >
-      {label}
-    </Badge>
+    <span className={cn('inline-flex items-center gap-1.5 text-sm whitespace-nowrap', className)}>
+      <span
+        className="size-2.5 shrink-0 rounded-[3px]"
+        style={{ backgroundColor: getProviderColor(provider) }}
+        aria-hidden
+      />
+      {getProviderLabel(provider)}
+    </span>
   );
 }

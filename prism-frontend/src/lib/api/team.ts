@@ -5,6 +5,9 @@ import { normalizePaginated } from '@/lib/api/normalize';
 import type { Paginated, Role } from '@/types/api';
 import type {
   AcceptInviteRequest,
+  Invite,
+  InviteCreated,
+  InviteDetails,
   InviteMemberRequest,
   TeamMember,
 } from '@/types/team';
@@ -41,25 +44,47 @@ export async function listMembers(orgId: string): Promise<Paginated<TeamMember>>
   return { ...page, items: page.items.map(normalizeTeamMember) };
 }
 
-/** Sends a team invite email. */
+/** Invites someone by email. */
 export async function inviteMember(
   orgId: string,
   body: InviteMemberRequest,
-): Promise<MessageResponse> {
-  const { data } = await apiClient.post<MessageResponse>(
-    `/orgs/${orgId}/team/invite`,
-    body,
+): Promise<InviteCreated> {
+  const { data } = await apiClient.post<InviteCreated>(`/orgs/${orgId}/team/invite`, body);
+  return data;
+}
+
+/** Lists invites nobody has accepted yet. */
+export async function listInvites(orgId: string): Promise<Invite[]> {
+  const { data } = await apiClient.get<Invite[]>(`/orgs/${orgId}/team/invites`);
+  return data;
+}
+
+/** Issues a fresh link for an invite; the old link stops working. */
+export async function resendInvite(orgId: string, inviteId: string): Promise<InviteCreated> {
+  const { data } = await apiClient.post<InviteCreated>(
+    `/orgs/${orgId}/team/invites/${inviteId}/resend`,
   );
   return data;
 }
 
+/** Cancels an invite. */
+export async function revokeInvite(orgId: string, inviteId: string): Promise<void> {
+  await apiClient.delete(`/orgs/${orgId}/team/invites/${inviteId}`);
+}
+
+/** Looks up what an invite link is for. */
+export async function getInviteDetails(orgId: string, token: string): Promise<InviteDetails> {
+  const { data } = await apiClient.post<InviteDetails>(`/orgs/${orgId}/team/invite-details`, {
+    token,
+    org_id: orgId,
+  });
+  return data;
+}
+
 /** Accepts a pending team invite. */
-export async function acceptInvite(
-  orgId: string,
-  body: AcceptInviteRequest,
-): Promise<MessageResponse> {
+export async function acceptInvite(body: AcceptInviteRequest): Promise<MessageResponse> {
   const { data } = await apiClient.post<MessageResponse>(
-    `/orgs/${orgId}/team/accept-invite`,
+    `/orgs/${body.org_id}/team/accept-invite`,
     body,
   );
   return data;

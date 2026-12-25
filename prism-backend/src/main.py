@@ -1,5 +1,6 @@
 """FastAPI application factory: routers, middleware, exception handlers."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,19 +8,21 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from src.config.database import close_db, get_pool, init_db
 from src.config.redis_client import close_redis, init_redis, redis_available
 from src.config.settings import get_settings
-from src.middleware.rate_limit import limiter
+from src.db.migrate import apply_schema
+from src.middleware.rate_limit import limiter, rate_limited
 from src.middleware.request_logging import RequestLoggingMiddleware
+from src.middleware.security import SecurityMiddleware
 from src.routers import (
     accounts,
     alerts,
     api_keys,
+    audit,
     auth,
     business_metrics,
     caps,
@@ -34,13 +37,16 @@ from src.routers import (
     resources,
     scorecard,
     slack_actions,
+    sso,
     team,
     teams_actions,
     virtual_tags,
     webhooks,
 )
+from src.services.scheduler import scheduler_loop
 from src.utils.errors import AppError
 from src.utils.logger import configure_logging, get_logger
+from src.ws.ws_manager import close_connections
 from src.ws.ws_manager import router as ws_router
 
 logger = get_logger(__name__)
@@ -49,11 +55,20 @@ logger = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
-    await init_db()
+    settings = get_settings()
+    pool = await init_db()
+    if settings.auto_migrate:
+        async with pool.acquire() as conn:
+            await apply_schema(conn)
     # Redis is optional — API + DB work without it (cache/queues degrade).
     await init_redis()
-    logger.info("app_started", redis=redis_available())
+    scheduler = asyncio.create_task(scheduler_loop()) if settings.scheduler_enabled else None
+    logger.info("app_started", redis=redis_available(), scheduler=scheduler is not None)
     yield
+    if scheduler is not None:
+        scheduler.cancel()
+        await asyncio.gather(scheduler, return_exceptions=True)
+    await close_connections()
     await close_redis()
     await close_db()
     logger.info("app_stopped")
@@ -61,23 +76,33 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="PRISM API", version="1.0.0", lifespan=lifespan)
+    # The interactive docs list every route; production has no use for them.
+    docs = {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(
+        title="PRISM API",
+        version="1.0.0",
+        lifespan=lifespan,
+        **(docs if settings.is_production else {}),  # type: ignore[arg-type]
+    )
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, rate_limited)  # type: ignore[arg-type]
     app.add_middleware(SlowAPIMiddleware)
+    app.add_middleware(SecurityMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[settings.frontend_url],
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
+        expose_headers=["Content-Disposition", "Retry-After", "X-Request-Id"],
+        max_age=600,
     )
     # Outermost: request_id + http_request access log (binds contextvars for the request).
     app.add_middleware(RequestLoggingMiddleware)
 
     @app.exception_handler(AppError)
     async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
-        body: dict = {"error": exc.message}
+        body: dict = {**exc.data, "error": exc.message}
         if exc.code:
             body["code"] = exc.code
         return JSONResponse(status_code=exc.status_code, content=body)
@@ -87,7 +112,7 @@ def create_app() -> FastAPI:
         details = []
         for err in exc.errors():
             loc = ".".join(str(x) for x in err.get("loc", []) if x != "body")
-            details.append({"field": loc, "message": err.get("msg", "invalid")})
+            details.append({"field": loc, "message": err.get("msg", "invalid").removeprefix("Value error, ")})
         return JSONResponse(
             status_code=400,
             content={"error": "Validation failed", "details": details},
@@ -108,6 +133,7 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=500, content=body, headers=headers)
 
     @app.get("/health")
+    @limiter.exempt
     async def health() -> JSONResponse:
         from src.config.redis_client import get_redis_client
         from src.utils.date_utils import utc_now
@@ -146,6 +172,8 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(auth.router)
+    app.include_router(sso.router)
+    app.include_router(audit.router)
     app.include_router(orgs.router)
     app.include_router(team.router)
     app.include_router(accounts.router)

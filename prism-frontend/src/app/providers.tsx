@@ -21,7 +21,8 @@ export function Providers({ children }: { children: ReactNode }) {
         <TooltipProvider delay={300}>
           <AuthBootstrap>
             {children}
-            <Toaster position="bottom-right" richColors closeButton />
+            {/* Left, because every form has its buttons at the bottom right. */}
+            <Toaster position="bottom-left" richColors closeButton />
           </AuthBootstrap>
         </TooltipProvider>
       </ThemeProvider>
